@@ -1,0 +1,104 @@
+# UEFI OS — Sistem Yapısı
+
+Sıfırdan yazılan, 64-bit bir işletim sistemi. Amaç öğrenmek:
+koddaki önemli satırlara **Türkçe açıklayıcı yorum** eklenir.
+Hazır bootloader/framework (GRUB, Limine, U-Boot, hazır OS iskeleti vb.) kullanılmaz.
+
+## Hedef platformlar
+Sistem iki ortamda çalışacak şekilde tasarlanır:
+
+| Platform | Mimari | Amaç | Durum |
+|---|---|---|---|
+| **PC / QEMU** | x86_64, UEFI (OVMF) | Geliştirme, hızlı test, GDB ile debug | Aktif |
+| **Raspberry Pi** | aarch64 (ARMv8) | Gerçek donanımda çalıştırma | **Model ve boot yöntemi henüz kararlaştırılmadı** |
+
+- Pi modeli (3 / 4 / 5) ve Pi tarafındaki boot yöntemi (aarch64 UEFI firmware ile mi,
+  yoksa bare-metal `kernel8.img` ile mi) karar verildiğinde bu dosya güncellenecek.
+  O zamana kadar Pi'ye özgü kod yazılmaz; ama yazılan kod Pi'ye taşınabilir olacak
+  şekilde düzenlenir (aşağıdaki taşınabilirlik kuralları).
+- Pi kodu da önce QEMU'da (`qemu-system-aarch64`) test edilir, sonra gerçek karta geçilir.
+
+## Proje planı
+- [x] Aşama 0: Hello World EFI uygulaması, QEMU+OVMF'de çalışır (x86_64)
+- [x] Aşama 1: UEFI memory map ve GOP framebuffer bilgisini alma (x86_64)
+- [ ] Aşama 2: Kernel'i yükleme, ExitBootServices(), kontrolü kernel'e devretme
+- [ ] Aşama 3: Freestanding C kernel ortamı (libc yok); ortak kod / mimariye özel kod ayrımı
+- [ ] Aşama 4: Framebuffer üzerinden yazı yazma
+- [ ] Aşama 5: Kesmeler (x86_64: GDT/IDT · aarch64: exception vector table, GIC)
+- [ ] Aşama 6-7: Fiziksel bellek yöneticisi, heap
+- [ ] Aşama 8: Klavye girişi (x86_64: PS/2 · Pi: UART/USB — karara bağlı)
+- [ ] Aşama P: Raspberry Pi portu — model ve boot yöntemi kararından sonra planlanacak
+
+**Her aşama bitince dur, özet ver ve kullanıcı onayı olmadan sonraki aşamaya geçme.**
+
+## Taşınabilirlik kuralları
+- Kernel'in çekirdek mantığı (bellek yöneticisi, heap, yazı çizimi, veri yapıları)
+  mimariden bağımsız C ile yazılır; `asm`, port I/O, özel register erişimi buraya girmez.
+- Mimariye özel her şey (giriş kodu, kesmeler, sayfa tabloları, port I/O, MMIO cihazları)
+  `arch/<mimari>/` altında, ortak bir arayüzün arkasında durur.
+- Bootloader kernel'e **platformdan bağımsız bir boot bilgi yapısı** verir
+  (memory map, framebuffer adresi/boyutu/pitch, varsa ACPI/DTB adresi).
+  Kernel firmware'e (UEFI vb.) doğrudan bağımlı olmaz.
+- Sabit genişlikli tipler (`uint64_t` vb.) kullanılır; `long` boyutuna, endian'a
+  veya x86'ya özgü davranışa güvenilmez.
+- Seri port çıktısı (x86_64: COM1 · aarch64: PL011 UART) her iki platformda
+  temel debug kanalıdır.
+
+## Hedeflenen klasör yapısı
+Kod büyüdükçe bu yapıya geçilir (şu an yalnızca `boot/uefi/main.c` var):
+```
+boot/uefi/          UEFI bootloader (x86_64: BOOTX64.EFI)
+kernel/             Mimariden bağımsız kernel kodu
+arch/x86_64/        x86_64'e özel kod (GDT, IDT, port I/O ...)
+arch/aarch64/       aarch64'e özel kod (exception vektörleri, UART ...)
+platform/rpi/       Raspberry Pi'ye özel kod (karar sonrası)
+build/<mimari>/     Derleme çıktıları, mimari başına ayrı
+```
+Makefile hedefi `ARCH` değişkeniyle seçilir (varsayılan `x86_64`), ör. `make ARCH=aarch64`.
+
+## Mimari kararlar
+- PC tarafı: UEFI (BIOS/MBR yok). UEFI zaten 64-bit long mode'da başlar.
+- Bootloader: kendi yazdığımız EFI uygulaması (BOOTX64.EFI), gnu-efi ile.
+- Kernel dili: C (freestanding) + gerekirse assembly (x86_64: NASM · aarch64: GNU as).
+- x86_64 için sistem gcc + gnu-efi; ayrı cross-compiler kullanılmıyor.
+- aarch64 için cross-compiler gerekecek (ör. `gcc-aarch64-linux-gnu` veya clang/lld);
+  seçim Pi kararıyla birlikte yapılacak.
+- Test: QEMU (+ OVMF), GDB ile debug.
+- Disk imajı/dd yok: `build/esp/` klasörü QEMU'ya `-drive file=fat:rw:build/esp,format=raw`
+  ile verilir. OVMF pflash ile bağlanır (CODE salt okunur, VARS'ın build/ kopyası).
+
+## Ortam
+- **WSL2** (çekirdek `6.18.54.1-microsoft-standard-WSL2`). Aşama 0'da WSL1 sanılmıştı.
+- `/dev/kvm` mevcut ama kullanıcı `kvm` grubunda olmadığı için yazılamıyor → QEMU şimdilik
+  **TCG** ile çalışır. KVM için kullanıcı: `sudo usermod -aG kvm $USER` + WSL'i yeniden başlatma
+  (run.sh KVM yazılabilirse otomatik kullanır).
+- gcc 15.2, binutils 2.46, nasm 3.01, QEMU 10.2.1, gdb 17.1, gnu-efi 4.0.0, ovmf 2025.11.
+- OVMF: `/usr/share/OVMF/OVMF_CODE_4M.fd`, `/usr/share/OVMF/OVMF_VARS_4M.fd`
+- gnu-efi: `/usr/include/efi`, `/usr/lib/{crt0-efi-x86_64.o,elf_x86_64_efi.lds,libefi.a,libgnuefi.a}`
+- binutils 2.46'da `objcopy --target efi-app-x86_64` YOK → `-O pei-x86-64 --subsystem=10` kullan.
+- **Henüz kurulu değil (Pi aşamasında gerekecek):** aarch64 cross-compiler,
+  `qemu-system-aarch64`, aarch64 UEFI firmware (AAVMF/edk2-aarch64; UEFI yolu seçilirse).
+- sudo şifresi girilemez; eksik paket olursa kurulum komutunu kullanıcıya ver.
+
+## Yapı ve komutlar
+- `boot/uefi/main.c` — UEFI bootloader (memory map + GOP bilgisini alır, yazdırır)
+- `Makefile` — `make` (derle), `make run` (pencereli), `make test` (headless), `make clean`
+- `run.sh` — QEMU başlatıcı. `--test` modunda seri port logunda (`build/serial.log`)
+  beklenen yazıyı arar, monitörden `screendump` ile `build/screen.png` alır.
+  Doğrulamada screen.png'yi görsel olarak da kontrol et.
+- Bootloader, framebuffer'a doğrudan R-G-B üç kare çizer (sağ üst); screen.png'de
+  doğru renk ve konumda görünmeleri framebuffer adresi/pitch/format doğrulamasıdır.
+- QEMU (q35, 256M) referans değerleri: GOP 1280x800 BGRX, framebuffer 0x80000000;
+  memory map ~118 girdi. Reserved/MMIO girdileri (ör. 0xE0000000 PCIe ECAM) RAM değildir.
+
+## Raspberry Pi'ye kurulum (karar sonrası detaylanacak)
+- Claude yalnızca `build/` altında SD kartın FAT boot bölümüne kopyalanacak dosyaları üretir.
+- SD karta kopyalama/yazma işlemini **kullanıcı kendisi elle** yapar.
+- Pi'de debug için USB-TTL seri kablo (UART) önerilir; ekran çıkışı ikincil doğrulamadır.
+
+## Kurallar
+- Gerçek disk aygıtlarına (/dev/sd*, /dev/nvme*, SD kart vb.) asla yazma.
+  Gerçek donanıma (Pi dahil) Claude hiçbir şey yazmaz; bunu kullanıcı yapar.
+- Proje klasörü dışındaki dosyaları değiştirme.
+- Hata olursa tahminle kod değiştirme; önce çıktı ve logları analiz et, nedenini açıkla, sonra düzelt.
+- Pi modeli ve boot yöntemi kararlaştırılmadan Pi'ye özgü kod yazma.
