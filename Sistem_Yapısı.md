@@ -22,7 +22,7 @@ Sistem iki ortamda çalışacak şekilde tasarlanır:
 - [x] Aşama 0: Hello World EFI uygulaması, QEMU+OVMF'de çalışır (x86_64)
 - [x] Aşama 1: UEFI memory map ve GOP framebuffer bilgisini alma (x86_64)
 - [x] Aşama 2: Kernel'i yükleme, ExitBootServices(), kontrolü kernel'e devretme (x86_64)
-- [ ] Aşama 3: Freestanding C kernel ortamı (libc yok); ortak kod / mimariye özel kod ayrımı
+- [x] Aşama 3: Freestanding C kernel ortamı (libc yok); ortak kod / mimariye özel kod ayrımı
 - [ ] Aşama 4: Framebuffer üzerinden yazı yazma
 - [ ] Aşama 5: Kesmeler (x86_64: GDT/IDT · aarch64: exception vector table, GIC)
 - [ ] Aşama 6-7: Fiziksel bellek yöneticisi, heap
@@ -45,17 +45,21 @@ Sistem iki ortamda çalışacak şekilde tasarlanır:
   temel debug kanalıdır.
 
 ## Hedeflenen klasör yapısı
-Kod büyüdükçe bu yapıya geçilir (Aşama 2 itibarıyla `boot/`, `include/`, `kernel/`, `arch/x86_64/` var):
+Kod büyüdükçe bu yapıya geçilir (Aşama 3 itibarıyla `boot/`, `include/`, `kernel/`, `arch/x86_64/` var):
 ```
 boot/uefi/          UEFI bootloader (x86_64: BOOTX64.EFI)
 include/            Bootloader ile kernel'in ortak başlıkları (boot_info.h)
 kernel/             Mimariden bağımsız kernel kodu
+kernel/include/     Kernel başlıkları (arch.h = mimari arayüzü, string.h, kprintf.h ...)
+kernel/lib/         libc yerine geçen kendi kütüphanemiz (string, kprintf)
 arch/x86_64/        x86_64'e özel kod (GDT, IDT, port I/O ...)
 arch/aarch64/       aarch64'e özel kod (exception vektörleri, UART ...)
 platform/rpi/       Raspberry Pi'ye özel kod (karar sonrası)
 build/<mimari>/     Derleme çıktıları, mimari başına ayrı
 ```
 Makefile hedefi `ARCH` değişkeniyle seçilir (varsayılan `x86_64`), ör. `make ARCH=aarch64`.
+Mimariye özel derleme ayarları `arch/<mimari>/config.mk` içindedir (derleyici bayrakları,
+assembler, EFI dosya adı); yeni mimari = yeni config.mk + `arch.h` arayüzünün uygulaması.
 
 ## Mimari kararlar
 - PC tarafı: UEFI (BIOS/MBR yok). UEFI zaten 64-bit long mode'da başlar.
@@ -92,9 +96,18 @@ Makefile hedefi `ARCH` değişkeniyle seçilir (varsayılan `x86_64`), ör. `mak
   UEFI memory map'i sade tiplere çevrilip bitişik bölgeler birleştirilir (~118 girdi → ~36 bölge).
   BootServices/Loader bölgeleri `MEM_BOOTLOADER_RECLAIMABLE`: firmware sayfa tabloları, GDT/IDT ve
   boot_info orada; kernel kendi yapılarını kurmadan bunları kullanmamalı.
-- Kernel: `arch/x86_64/entry.asm` (cli, kendi 16 KiB yığını, `kernel_main` çağrısı),
-  `arch/x86_64/linker.ld` (0x100000 fiziksel adrese bağlı), `arch/x86_64/serial.c` (COM1),
-  `kernel/arch.h` (mimari arayüzü), `kernel/main.c`, `kernel/string.c` (memset/memcpy...).
+- Kernel, mimariye özel: `arch/x86_64/entry.asm` (cli, cld, .bss sıfırlama, 16 KiB yığın,
+  `kernel_main` çağrısı), `linker.ld` (0x100000'a bağlı; `__kernel_start/end`, `__bss_start/end`),
+  `serial.c` (COM1), `cpu.c` (`arch_early_init`, `arch_halt`), `x86_64.h` (iç başlık: inb/outb).
+- Kernel, ortak: `main.c` (`kernel_main`), `console.c` (çıkış dağıtıcı; şimdilik yalnızca seri),
+  `panic.c` (`panic()`/`kassert()`), `fb.c` (framebuffer çizimi), `selftest.c` (açılışta
+  kprintf/string testleri; başarısızsa panic), `lib/string.c`, `lib/kprintf.c`.
+- **libc yok kuralı derleyiciyle zorlanır:** kernel `-nostdinc -isystem $(gcc -print-file-name=include)`
+  ile derlenir; `<stdio.h>` gibi glibc başlıkları bulunamaz. Yalnızca gcc'nin freestanding başlıkları
+  (stdint/stddef/stdarg/stdbool) kullanılır; `limits.h` kullanma (sistem limits.h'ını çağırır).
+- `kprintf` formatı: `%[-0#][genişlik|*][.hassasiyet|.*][hh|h|l|ll|z][d i u x X o c s p %]`;
+  `format(printf)` özniteliğiyle gcc tip denetimi yapar. `%p` = `0x` + 16 basamak.
+  selftest beklentileri glibc `snprintf` ile karşılaştırılarak doğrulandı.
   Kernel belleği UEFI'den OS tipi `0x80000000` ile ayrılır (memory map'te `Kernel` olarak görünür).
 - `Makefile` — `make` (derle), `make run` (pencereli), `make test` (headless), `make clean`
 - `run.sh` — QEMU başlatıcı. `--test` modunda seri port logunda (`build/x86_64/serial.log`)

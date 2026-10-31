@@ -7,23 +7,24 @@
 # Her ikisi de ESP klasörüne kopyalanır:
 #   build/<mimari>/esp/EFI/BOOT/BOOTX64.EFI   (firmware bunu çalıştırır)
 #   build/<mimari>/esp/kernel.elf             (bootloader bunu yükler)
+#
+# Mimariye özel ayarlar arch/<mimari>/config.mk dosyasındadır.
 
 ARCH        ?= x86_64
-ifneq ($(ARCH),x86_64)
-$(error ARCH=$(ARCH) henuz desteklenmiyor (yalnizca x86_64))
+ifeq ($(wildcard arch/$(ARCH)/config.mk),)
+$(error ARCH=$(ARCH) henuz desteklenmiyor (arch/$(ARCH)/config.mk yok))
 endif
+include arch/$(ARCH)/config.mk
 
 BUILD_DIR   := build/$(ARCH)
 ESP_DIR     := $(BUILD_DIR)/esp
-# UEFI'nin çıkarılabilir medya için varsayılan önyükleme yolu (x86_64)
-EFI_TARGET  := $(ESP_DIR)/EFI/BOOT/BOOTX64.EFI
+EFI_TARGET  := $(ESP_DIR)/EFI/BOOT/$(EFI_BOOT_FILE)
 KERNEL_ELF  := $(BUILD_DIR)/kernel.elf
 KERNEL_ESP  := $(ESP_DIR)/kernel.elf
 
 CC          := gcc
 LD          := ld
 OBJCOPY     := objcopy
-NASM        := nasm
 
 # ======================= Bootloader (gnu-efi) =======================
 
@@ -68,32 +69,39 @@ BOOT_LIBS    := -lgnuefi -lefi
 # --subsystem=10  = EFI_APPLICATION
 OBJCOPY_FLAGS := -j .text -j .sdata -j .data -j .rodata -j .dynamic -j .dynsym \
                  -j .rel -j .rela -j .rel.* -j .rela.* -j .reloc \
-                 -O pei-$(subst _,-,$(ARCH)) --subsystem=10
+                 -O $(EFI_PE_FORMAT) --subsystem=10
 
 BOOT_OBJ    := $(BUILD_DIR)/boot/main.o
 
 # ======================= Kernel (freestanding) =======================
 
-# Ortak kernel kodu + seçilen mimarinin kodu
-KERNEL_SRC_C   := $(wildcard kernel/*.c) $(wildcard arch/$(ARCH)/*.c)
+# Ortak kernel kodu (kernel/, kernel/lib/) + seçilen mimarinin kodu (arch/<mimari>/)
+KERNEL_SRC_C   := $(wildcard kernel/*.c kernel/lib/*.c arch/$(ARCH)/*.c)
 KERNEL_SRC_ASM := $(wildcard arch/$(ARCH)/*.asm)
 KERNEL_OBJ     := $(patsubst %.c,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRC_C)) \
                   $(patsubst %.asm,$(BUILD_DIR)/kernel/%.asm.o,$(KERNEL_SRC_ASM))
 KERNEL_LDS     := arch/$(ARCH)/linker.ld
 
-# -fno-pie -fno-pic      : Kernel sabit adrese (0x100000) bağlanır; Ubuntu gcc'si varsayılan PIE üretir
-# -mgeneral-regs-only    : SSE/FPU register'ı kullanma; kesme anında bunları kaydetmemiz gerekmesin
-# -mno-red-zone          : Kesme, fonksiyonun yığın altındaki 128 baytını ezebilir
+# gcc'nin kendi başlık klasörü: stdint.h, stddef.h, stdarg.h, stdbool.h gibi
+# libc'ye ihtiyaç duymayan "freestanding" başlıklar burada.
+GCC_INCLUDE    := $(shell $(CC) -print-file-name=include)
+
+# -nostdinc -isystem $(GCC_INCLUDE) : Sistem başlıklarını (/usr/include = glibc) ARAMA,
+#                          yalnızca gcc'nin freestanding başlıklarını kullan. Böylece
+#                          kernel'e yanlışlıkla glibc girmesi derleme hatası olur.
+# -Ikernel/include       : Kernel'in kendi başlıkları (string.h, kprintf.h, arch.h ...)
+# -fno-pie -fno-pic      : Kernel sabit adrese bağlanır; Ubuntu gcc'si varsayılan PIE üretir
 # -fno-asynchronous-unwind-tables : C++ istisnası/backtrace tabloları (.eh_frame) gereksiz
-# -fcf-protection=none   : Ubuntu'nun varsayılan CET (endbr64) eklemesini kapat
-# -fno-tree-loop-distribute-patterns : Döngüleri memset/memcpy çağrısına çevirme (bkz. kernel/string.c)
+# -fno-tree-loop-distribute-patterns : Döngüleri memset/memcpy çağrısına çevirme (bkz. kernel/lib/string.c)
+# -Wmissing-prototypes   : Başlıkta bildirilmemiş global fonksiyon = uyarı (static unutulmasın)
 # -g                     : GDB için debug bilgisi (dosyada kalır, belleğe yüklenmez)
-KERNEL_CFLAGS := -Iinclude -Ikernel \
-                 -std=c11 -O2 -g -Wall -Wextra -MMD -MP \
+KERNEL_CFLAGS := -nostdinc -isystem $(GCC_INCLUDE) -Iinclude -Ikernel/include \
+                 -std=c11 -O2 -g -Wall -Wextra -Wmissing-prototypes -Wstrict-prototypes \
+                 -MMD -MP \
                  -ffreestanding -fno-pie -fno-pic -fno-stack-protector -fno-stack-check \
-                 -mno-red-zone -mgeneral-regs-only \
-                 -fno-asynchronous-unwind-tables -fno-unwind-tables -fcf-protection=none \
-                 -fno-tree-loop-distribute-patterns
+                 -fno-asynchronous-unwind-tables -fno-unwind-tables \
+                 -fno-tree-loop-distribute-patterns \
+                 $(KERNEL_ARCH_CFLAGS)
 
 # -static -nostdlib        : Tek parça, hiçbir kütüphaneye bağlı olmayan ELF
 # -z max-page-size=0x1000  : Segment hizası 4 KiB (varsayılan 2 MiB değil)
@@ -111,10 +119,10 @@ $(BOOT_OBJ): boot/uefi/main.c
 	@mkdir -p $(dir $@)
 	$(CC) $(BOOT_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/bootx64.so: $(BOOT_OBJ)
+$(BUILD_DIR)/bootloader.so: $(BOOT_OBJ)
 	$(LD) $(BOOT_LDFLAGS) $(EFI_CRT0) $< -o $@ $(BOOT_LIBS)
 
-$(BUILD_DIR)/bootx64.efi: $(BUILD_DIR)/bootx64.so
+$(BUILD_DIR)/bootloader.efi: $(BUILD_DIR)/bootloader.so
 	$(OBJCOPY) $(OBJCOPY_FLAGS) $< $@
 
 # --- Kernel ---
@@ -122,16 +130,15 @@ $(BUILD_DIR)/kernel/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
 
-# -f elf64: 64-bit ELF nesnesi · -g -F dwarf: GDB için debug bilgisi
 $(BUILD_DIR)/kernel/%.asm.o: %.asm
 	@mkdir -p $(dir $@)
-	$(NASM) -f elf64 -g -F dwarf $< -o $@
+	$(KERNEL_AS) $(KERNEL_ASFLAGS) $< -o $@
 
 $(KERNEL_ELF): $(KERNEL_OBJ) $(KERNEL_LDS)
 	$(LD) $(KERNEL_LDFLAGS) $(KERNEL_OBJ) -o $@
 
 # --- ESP (EFI System Partition) dizin yapısı; QEMU bunu sanal FAT disk olarak sunar ---
-$(EFI_TARGET): $(BUILD_DIR)/bootx64.efi
+$(EFI_TARGET): $(BUILD_DIR)/bootloader.efi
 	@mkdir -p $(dir $@)
 	cp $< $@
 

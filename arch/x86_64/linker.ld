@@ -33,8 +33,16 @@ SECTIONS
 
     . = ALIGN(4K);
     .data : { *(.data .data.*) } :data
-    /* .bss dosyada yer kaplamaz (p_filesz < p_memsz); bootloader sıfırlar. */
-    .bss  : { *(COMMON) *(.bss .bss.*) } :data
+    /* .bss dosyada yer kaplamaz (p_filesz < p_memsz). entry.asm onu
+     * __bss_start..__bss_end arasında 8'er bayt sıfırlar; bu yüzden iki uç
+     * da 8 bayt hizalı. */
+    .bss  : {
+        . = ALIGN(8);
+        __bss_start = .;
+        *(COMMON) *(.bss .bss.*)
+        . = ALIGN(8);
+        __bss_end = .;
+    } :data
 
     . = ALIGN(4K);
     __kernel_end = .;
