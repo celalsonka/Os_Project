@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 BUILD=build/x86_64
 ESP=$BUILD/esp
-EXPECTED="Kernel: Asama 3 tamamlandi"   # kernel/main.c sonunda yazdırılır (bootloader değil!)
+EXPECTED="Kernel: Asama 4 tamamlandi"   # kernel/main.c sonunda yazdırılır (bootloader değil!)
 
 # OVMF firmware dosyaları (Ubuntu 'ovmf' paketi).
 #  CODE: firmware kodu, salt okunur.

@@ -103,6 +103,14 @@ KERNEL_CFLAGS := -nostdinc -isystem $(GCC_INCLUDE) -Iinclude -Ikernel/include \
                  -fno-tree-loop-distribute-patterns \
                  $(KERNEL_ARCH_CFLAGS)
 
+# Kernel'e gömülen konsol fontu (PSF1/PSF2). Sistemin console-setup-linux paketinden
+# alınır, depoya kopyalanmaz. Lat15-Terminus16: 8x16, Türkçe harfler + kutu çizimi var.
+# Terminus Font: SIL Open Font License 1.1, (c) Dimitar Toshkov Zhekov.
+# Başka font denemek için: make FONT_SRC=/usr/share/consolefonts/Uni2-Terminus16.psf.gz
+FONT_SRC       ?= /usr/share/consolefonts/Lat15-Terminus16.psf.gz
+FONT_PSF       := $(BUILD_DIR)/font.psf
+FONT_OBJ       := $(BUILD_DIR)/kernel/kernel/font_data.o
+
 # -static -nostdlib        : Tek parça, hiçbir kütüphaneye bağlı olmayan ELF
 # -z max-page-size=0x1000  : Segment hizası 4 KiB (varsayılan 2 MiB değil)
 # --build-id=none          : Gereksiz .note bölümü üretme
@@ -110,7 +118,7 @@ KERNEL_LDFLAGS := -nostdlib -static -T $(KERNEL_LDS) -z max-page-size=0x1000 --b
 
 # ======================= Kurallar =======================
 
-.PHONY: all run test clean
+.PHONY: all run test clean FORCE
 
 all: $(EFI_TARGET) $(KERNEL_ESP)
 
@@ -133,6 +141,19 @@ $(BUILD_DIR)/kernel/%.o: %.c
 $(BUILD_DIR)/kernel/%.asm.o: %.asm
 	@mkdir -p $(dir $@)
 	$(KERNEL_AS) $(KERNEL_ASFLAGS) $< -o $@
+
+# Font: .gz'yi aç. FONT_SRC değişince yeniden açılsın diye kullanılan yol
+# bir damga dosyasına yazılır (yalnızca değer değişirse dosya güncellenir).
+$(BUILD_DIR)/font.src: FORCE
+	@mkdir -p $(dir $@)
+	@echo '$(FONT_SRC)' | cmp -s - $@ || echo '$(FONT_SRC)' > $@
+
+$(FONT_PSF): $(FONT_SRC) $(BUILD_DIR)/font.src
+	gzip -dc $< > $@
+
+# font_data.c dosyayı .incbin ile içeri alır: font değişince yeniden derlenmeli.
+$(FONT_OBJ): $(FONT_PSF)
+$(FONT_OBJ): KERNEL_CFLAGS += -DFONT_FILE='"$(FONT_PSF)"'
 
 $(KERNEL_ELF): $(KERNEL_OBJ) $(KERNEL_LDS)
 	$(LD) $(KERNEL_LDFLAGS) $(KERNEL_OBJ) -o $@

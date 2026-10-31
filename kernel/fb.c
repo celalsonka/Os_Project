@@ -54,6 +54,26 @@ void fb_clear(uint32_t color)
     fb_fill_rect(0, 0, fb.width, fb.height, color);
 }
 
+void fb_blit_mono(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                  const uint8_t *bitmap, uint32_t stride, uint32_t fg, uint32_t bg)
+{
+    if (!fb_ready || x >= fb.width || y >= fb.height)
+        return;
+    uint32_t vis_w = w < fb.width - x ? w : fb.width - x;
+    uint32_t vis_h = h < fb.height - y ? h : fb.height - y;
+
+    for (uint32_t row = 0; row < vis_h; row++) {
+        const uint8_t *bits = bitmap + (size_t)row * stride;
+        volatile uint32_t *line =
+            (volatile uint32_t *)(uintptr_t)(fb.base + (uint64_t)(y + row) * fb.pitch) + x;
+        for (uint32_t col = 0; col < vis_w; col++) {
+            /* col. piksel: (col/8). baytın, soldan (col%8). biti */
+            bool on = bits[col >> 3] & (0x80 >> (col & 7));
+            line[col] = on ? fg : bg;
+        }
+    }
+}
+
 uint32_t fb_width(void)
 {
     return fb_ready ? fb.width : 0;

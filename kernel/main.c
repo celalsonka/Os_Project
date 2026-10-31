@@ -13,6 +13,8 @@
 #include "boot_info.h"
 #include "arch.h"
 #include "fb.h"
+#include "fbcon.h"
+#include "font.h"
 #include "kprintf.h"
 #include "panic.h"
 #include "selftest.h"
@@ -85,26 +87,39 @@ static void print_boot_info(const struct boot_info *bi)
     kprintf("\n");
 }
 
-static void draw_screen(void)
+/* Ekran konsolunu başlat: framebuffer + font → metin ızgarası. */
+static void init_screen(const struct boot_info *bi)
 {
-    const uint32_t square = 40, gap = 10, margin = 10;
-
-    /* Tüm ekranı lacivert yap: bootloader'ın yazıları silinir. */
-    fb_clear(fb_rgb(0x10, 0x20, 0x40));
-
-    /* Sağ üstte kırmızı-yeşil-mavi kareler: renk maskeleri doğruysa
-     * bu sırayla ve bu renklerde görünürler. */
-    const uint32_t colors[3] = {
-        fb_rgb(0xFF, 0x00, 0x00), fb_rgb(0x00, 0xFF, 0x00), fb_rgb(0x00, 0x00, 0xFF),
-    };
-    if (fb_width() >= margin + 3 * square + 2 * gap) {
-        uint32_t x0 = fb_width() - margin - 3 * square - 2 * gap;
-        for (uint32_t c = 0; c < 3; c++)
-            fb_fill_rect(x0 + c * (square + gap), margin, square, square, colors[c]);
+    if (!fb_init(&bi->fb)) {
+        kprintf("Framebuffer desteklenmiyor, yalnizca seri port kullanilacak\n");
+        return;
     }
+    if (!font_load(font_psf_start, (size_t)(font_psf_end - font_psf_start))) {
+        kprintf("Gomulu font okunamadi, yalnizca seri port kullanilacak\n");
+        return;
+    }
+    if (!fbcon_init())
+        kprintf("fbcon baslatilamadi\n");
+}
 
-    /* Sol üstte beyaz bir şerit: "kernel çizdi" işareti */
-    fb_fill_rect(margin, margin, 200, 8, fb_rgb(0xFF, 0xFF, 0xFF));
+/* Konsolun yeteneklerini gösteren başlık: Türkçe karakterler ve renkler. */
+static void print_banner(void)
+{
+    kprintf(ANSI_BOLD ANSI_CYAN "UEFI OS" ANSI_RESET " - x86_64 - "
+            ANSI_BOLD ANSI_YELLOW "Aşama 4: Framebuffer metin konsolu" ANSI_RESET "\n");
+    kprintf("Konsol: %ux%u karakter, font %ux%u piksel\n",
+            fbcon_cols(), fbcon_rows(), font_width(), font_height());
+    kprintf("Türkçe: çÇ ğĞ ıİ öÖ şŞ üÜ  -  \"Pijamalı hasta yağız şoföre çabucak güvendi.\"\n");
+    kprintf("Kutu  : ┌──────┐ │ OK │ └──────┘   Yedek glif: \xF0\x9F\x98\x80\n");
+
+    /* 16 renklik palet: önce normal (30-37), sonra parlak (90-97) */
+    kprintf("Renkler: ");
+    for (int i = 0; i < 8; i++)
+        kprintf("\033[%dm\033[%dm %d ", 40 + i, i == 0 ? 97 : 30, i);
+    kprintf(ANSI_RESET "\n         ");
+    for (int i = 0; i < 8; i++)
+        kprintf("\033[%dm\033[30m %d ", 100 + i, i + 8);
+    kprintf(ANSI_RESET "\n\n");
 }
 
 /* arch/<mimari>/entry.* buraya, yığını kurup .bss'i sıfırladıktan sonra gelir. */
@@ -119,19 +134,19 @@ _Noreturn void kernel_main(struct boot_info *bi)
     if (bi->version != BOOT_INFO_VERSION)
         panic("boot_info surumu %u, beklenen %u", bi->version, BOOT_INFO_VERSION);
 
-    /* Kendi kütüphanemiz (kprintf, string) doğru çalışıyor mu? */
+    /* Bundan sonra kprintf hem seri porta hem ekrana yazar. */
+    init_screen(bi);
+    print_banner();
+
+    /* Kendi kütüphanemiz (kprintf, string, utf8, font) doğru çalışıyor mu? */
     if (!selftest_run())
         panic("selftest basarisiz");
 
+    /* Bellek haritası ekrana sığmayacak kadar uzun: kaydırma da sınanmış olur. */
     print_boot_info(bi);
 
-    if (fb_init(&bi->fb))
-        draw_screen();
-    else
-        kprintf("Framebuffer desteklenmiyor, cizim atlandi\n");
-
     /* Test betiği (run.sh --test) seri port logunda bu satırı arar. */
-    kprintf("\nKernel: Asama 3 tamamlandi\n");
+    kprintf("\n" ANSI_BOLD ANSI_GREEN "Kernel: Asama 4 tamamlandi" ANSI_RESET "\n");
 
     /* Yapacak iş kalmadı (henüz zamanlayıcı/görev yok): işlemciyi durdur. */
     arch_halt();

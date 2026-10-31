@@ -9,6 +9,8 @@
 #include <string.h>
 #include "selftest.h"
 #include "kprintf.h"
+#include "utf8.h"
+#include "font.h"
 
 static int total, failed;
 
@@ -122,11 +124,66 @@ static void test_string(void)
     check(strcmp(buf, "uzun") == 0, "strlcpy kesme", buf, "uzun");
 }
 
+/* Baytları çözücüden geçirir, çıkan kod noktalarını out'a yazar; sayısını döner. */
+static int decode(const char *bytes, uint32_t *out, int max)
+{
+    struct utf8_decoder d = { 0 };
+    int n = 0;
+    for (const char *p = bytes; *p; p++) {
+        uint32_t cps[2];
+        int k = utf8_feed(&d, (uint8_t)*p, cps);
+        for (int i = 0; i < k && n < max; i++)
+            out[n++] = cps[i];
+    }
+    return n;
+}
+
+static void test_utf8(void)
+{
+    uint32_t cp[8];
+
+    CHECK(decode("A", cp, 8) == 1 && cp[0] == 'A');
+    CHECK(decode("\xC5\x9F", cp, 8) == 1 && cp[0] == 0x015F);          /* ş */
+    CHECK(decode("\xC4\xB0", cp, 8) == 1 && cp[0] == 0x0130);          /* İ */
+    CHECK(decode("\xE2\x82\xAC", cp, 8) == 1 && cp[0] == 0x20AC);      /* € */
+    CHECK(decode("\xF0\x9F\x98\x80", cp, 8) == 1 && cp[0] == 0x1F600); /* 4 bayt */
+    /* Kaynak koddaki UTF-8 metin de aynı sonucu vermeli */
+    CHECK(decode("ğ", cp, 8) == 1 && cp[0] == 0x011F);
+    /* Hatalı diziler U+FFFD olmalı */
+    CHECK(decode("\x80", cp, 8) == 1 && cp[0] == UTF8_REPLACEMENT);      /* yalnız devam baytı */
+    CHECK(decode("\xC0\x80", cp, 8) == 1 && cp[0] == UTF8_REPLACEMENT); /* overlong */
+    CHECK(decode("\xED\xA0\x80", cp, 8) == 1 && cp[0] == UTF8_REPLACEMENT); /* surrogate */
+    /* Yarım dizinin ardından ASCII: önce U+FFFD, sonra harf kaybolmamalı */
+    CHECK(decode("\xC5" "A", cp, 8) == 2 && cp[0] == UTF8_REPLACEMENT && cp[1] == 'A');
+}
+
+/* font_load'dan sonra anlamlı; font yüklenmemişse atlanır. */
+static void test_font(void)
+{
+    if (font_width() == 0)
+        return;
+    CHECK(font_has('A'));
+    CHECK(font_has(' '));
+    CHECK(font_glyph_index('A') != font_glyph_index('B'));
+    /* Türkçe harflerin hepsi fontta olmalı (Lat15 bunu sağlıyor) */
+    const char *tr = "çÇğĞıİöÖşŞüÜ";
+    uint32_t cps[16];
+    int n = decode(tr, cps, 16);
+    CHECK(n == 12);
+    for (int i = 0; i < n; i++)
+        check(font_has(cps[i]), "Turkce harf fontta", "yok", "var");
+    /* Fontta olmayan bir karakter yedek glife düşmeli, çökmemeli */
+    CHECK(!font_has(0x1F600));
+    CHECK(font_glyph_bitmap(font_glyph_index(0x1F600)) != NULL);
+}
+
 bool selftest_run(void)
 {
     total = failed = 0;
     test_kprintf();
     test_string();
+    test_utf8();
+    test_font();
     kprintf("selftest: %d/%d basarili\n", total - failed, total);
     return failed == 0;
 }

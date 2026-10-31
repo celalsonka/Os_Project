@@ -23,7 +23,7 @@ Sistem iki ortamda çalışacak şekilde tasarlanır:
 - [x] Aşama 1: UEFI memory map ve GOP framebuffer bilgisini alma (x86_64)
 - [x] Aşama 2: Kernel'i yükleme, ExitBootServices(), kontrolü kernel'e devretme (x86_64)
 - [x] Aşama 3: Freestanding C kernel ortamı (libc yok); ortak kod / mimariye özel kod ayrımı
-- [ ] Aşama 4: Framebuffer üzerinden yazı yazma
+- [x] Aşama 4: Framebuffer üzerinden yazı yazma
 - [ ] Aşama 5: Kesmeler (x86_64: GDT/IDT · aarch64: exception vector table, GIC)
 - [ ] Aşama 6-7: Fiziksel bellek yöneticisi, heap
 - [ ] Aşama 8: Klavye girişi (x86_64: PS/2 · Pi: UART/USB — karara bağlı)
@@ -45,13 +45,13 @@ Sistem iki ortamda çalışacak şekilde tasarlanır:
   temel debug kanalıdır.
 
 ## Hedeflenen klasör yapısı
-Kod büyüdükçe bu yapıya geçilir (Aşama 3 itibarıyla `boot/`, `include/`, `kernel/`, `arch/x86_64/` var):
+Kod büyüdükçe bu yapıya geçilir (Aşama 4 itibarıyla `boot/`, `include/`, `kernel/`, `arch/x86_64/` var):
 ```
 boot/uefi/          UEFI bootloader (x86_64: BOOTX64.EFI)
 include/            Bootloader ile kernel'in ortak başlıkları (boot_info.h)
 kernel/             Mimariden bağımsız kernel kodu
 kernel/include/     Kernel başlıkları (arch.h = mimari arayüzü, string.h, kprintf.h ...)
-kernel/lib/         libc yerine geçen kendi kütüphanemiz (string, kprintf)
+kernel/lib/         libc yerine geçen kendi kütüphanemiz (string, kprintf, utf8)
 arch/x86_64/        x86_64'e özel kod (GDT, IDT, port I/O ...)
 arch/aarch64/       aarch64'e özel kod (exception vektörleri, UART ...)
 platform/rpi/       Raspberry Pi'ye özel kod (karar sonrası)
@@ -99,9 +99,18 @@ assembler, EFI dosya adı); yeni mimari = yeni config.mk + `arch.h` arayüzünü
 - Kernel, mimariye özel: `arch/x86_64/entry.asm` (cli, cld, .bss sıfırlama, 16 KiB yığın,
   `kernel_main` çağrısı), `linker.ld` (0x100000'a bağlı; `__kernel_start/end`, `__bss_start/end`),
   `serial.c` (COM1), `cpu.c` (`arch_early_init`, `arch_halt`), `x86_64.h` (iç başlık: inb/outb).
-- Kernel, ortak: `main.c` (`kernel_main`), `console.c` (çıkış dağıtıcı; şimdilik yalnızca seri),
+- Kernel, ortak: `main.c` (`kernel_main`), `console.c` (çıkış dağıtıcı: seri + fbcon),
   `panic.c` (`panic()`/`kassert()`), `fb.c` (framebuffer çizimi), `selftest.c` (açılışta
-  kprintf/string testleri; başarısızsa panic), `lib/string.c`, `lib/kprintf.c`.
+  kprintf/string/utf8/font testleri; başarısızsa panic), `lib/string.c`, `lib/kprintf.c`, `lib/utf8.c`.
+- Ekran konsolu: `font.c` (PSF1/PSF2 ayrıştırıcı, Unicode tablosundan sıralı kod noktası→glif
+  eşlemesi, yoksa U+FFFD/'?' yedek glifi), `font_data.c` (fontu `.incbin` ile .rodata'ya gömer),
+  `fbcon.c` (hücre ızgarası; UTF-8, \n \r \t \b, kaydırmada yalnızca değişen hücreler çizilir,
+  ANSI SGR renkleri 30-37/40-47/90-97/100-107/0/1/22/39/49; `fbcon.h`'ta ANSI_* makroları).
+  Statik sınır 256x128 hücre. İmleç henüz çizilmiyor (klavye aşamasında).
+- Font: `FONT_SRC` (varsayılan `/usr/share/consolefonts/Lat15-Terminus16.psf.gz`, console-setup-linux
+  paketi; Terminus = SIL OFL 1.1). Derlemede `build/<mimari>/font.psf`'e açılır, depoya kopyalanmaz.
+  `make FONT_SRC=...` ile değiştirilebilir (PSF2 ör. `Lat15-Terminus20x10.psf.gz` sınandı).
+  Lat2-* fontlarında ğ/ı/İ YOK; Türkçe için Lat15-* veya Uni2-* kullan.
 - **libc yok kuralı derleyiciyle zorlanır:** kernel `-nostdinc -isystem $(gcc -print-file-name=include)`
   ile derlenir; `<stdio.h>` gibi glibc başlıkları bulunamaz. Yalnızca gcc'nin freestanding başlıkları
   (stdint/stddef/stdarg/stdbool) kullanılır; `limits.h` kullanma (sistem limits.h'ını çağırır).
@@ -114,8 +123,10 @@ assembler, EFI dosya adı); yeni mimari = yeni config.mk + `arch.h` arayüzünü
   beklenen yazıyı (kernel'in yazdığı satır) arar, monitörden `screendump` ile
   `build/x86_64/screen.png` alır.
   Doğrulamada screen.png'yi görsel olarak da kontrol et.
-- Kernel ekranı laciverte boyar, sağ üste R-G-B üç kare ve sol üste beyaz şerit çizer;
-  screen.png'de doğru renk ve konumda görünmeleri framebuffer/boot_info doğrulamasıdır.
+- Kernel ekrana renkli başlık (Türkçe harfler, kutu karakterleri, 16 renk paleti), selftest
+  sonucu ve bellek haritasını yazar (harita ekrana sığmaz → kaydırma sınanır). Başlık ekrandan
+  kaydığı için görsel kontrolde bellek haritası geçici olarak kapatılabilir. Parlak renkler
+  (55FFFF vb.) küçük ölçekte beyaz gibi görünür; şüphede PNG'deki piksel değerlerine bak.
 - QEMU (q35, 256M) referans değerleri: GOP 1280x800 BGRX, framebuffer 0x80000000;
   memory map ~118 girdi. Reserved/MMIO girdileri (ör. 0xE0000000 PCIe ECAM) RAM değildir.
 

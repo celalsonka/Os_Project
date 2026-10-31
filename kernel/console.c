@@ -1,11 +1,13 @@
 /*
  * console.c — Metin çıkışını hedeflere dağıtır.
  *
- * Şimdilik tek hedef seri port. Aşama 4'te framebuffer metin konsolu
- * buraya ikinci hedef olarak eklenecek.
+ * Hedefler: seri port (her zaman, en erken andan itibaren) ve framebuffer
+ * metin konsolu (fbcon_init başarılı olduktan sonra). Seri port, ekran
+ * çalışmasa bile hata ayıklamanın yedek kanalıdır.
  */
 #include "console.h"
 #include "arch.h"
+#include "fbcon.h"
 
 void console_putc(char c)
 {
@@ -13,6 +15,8 @@ void console_putc(char c)
     if (c == '\n')
         arch_serial_putc('\r');
     arch_serial_putc(c);
+
+    fbcon_putc(c);  /* Henüz başlatılmadıysa hiçbir şey yapmaz */
 }
 
 void console_write(const char *s, size_t len)

@@ -21,6 +21,12 @@ uint32_t fb_rgb(uint8_t r, uint8_t g, uint8_t b);
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 void fb_clear(uint32_t color);
 
+/* 1 bit/piksel bit haritası çizer (font glifleri bu formatta): bit 1 → fg,
+ * bit 0 → bg. Her satır stride bayt; satırın ilk pikseli ilk baytın en
+ * yüksek bitidir. Ekran dışına taşan kısım kırpılır. */
+void fb_blit_mono(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                  const uint8_t *bitmap, uint32_t stride, uint32_t fg, uint32_t bg);
+
 uint32_t fb_width(void);
 uint32_t fb_height(void);
 
