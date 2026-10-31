@@ -1,42 +1,65 @@
-# Makefile — gnu-efi ile BOOTX64.EFI (bootloader) üretir ve QEMU+OVMF'de çalıştırır.
+# Makefile — Bootloader (BOOTX64.EFI) ve kernel (kernel.elf) derler, QEMU+OVMF'de çalıştırır.
 #
-# Derleme zinciri:  main.c --gcc--> bootx64.o --ld--> bootx64.so (ELF)
-#                   --objcopy--> bootx64.efi (PE32+, UEFI'nin anladığı format)
+# Bootloader zinciri: main.c --gcc--> .o --ld--> .so (ELF)
+#                     --objcopy--> BOOTX64.EFI (PE32+, UEFI'nin anladığı format)
+# Kernel zinciri    : *.c --gcc--> .o, *.asm --nasm--> .o --ld + linker.ld--> kernel.elf
+#
+# Her ikisi de ESP klasörüne kopyalanır:
+#   build/<mimari>/esp/EFI/BOOT/BOOTX64.EFI   (firmware bunu çalıştırır)
+#   build/<mimari>/esp/kernel.elf             (bootloader bunu yükler)
 
-ARCH        := x86_64
-BOOT_DIR    := boot/uefi
-BUILD_DIR   := build
+ARCH        ?= x86_64
+ifneq ($(ARCH),x86_64)
+$(error ARCH=$(ARCH) henuz desteklenmiyor (yalnizca x86_64))
+endif
+
+BUILD_DIR   := build/$(ARCH)
 ESP_DIR     := $(BUILD_DIR)/esp
 # UEFI'nin çıkarılabilir medya için varsayılan önyükleme yolu (x86_64)
 EFI_TARGET  := $(ESP_DIR)/EFI/BOOT/BOOTX64.EFI
-
-# gnu-efi dosyalarının yolları (Ubuntu paketi)
-EFI_INC     := /usr/include/efi
-EFI_LIB     := /usr/lib
-EFI_CRT0    := $(EFI_LIB)/crt0-efi-$(ARCH).o     # Gerçek giriş noktası (_start)
-EFI_LDS     := $(EFI_LIB)/elf_$(ARCH)_efi.lds    # Bölüm yerleşimini tanımlayan linker script
+KERNEL_ELF  := $(BUILD_DIR)/kernel.elf
+KERNEL_ESP  := $(ESP_DIR)/kernel.elf
 
 CC          := gcc
 LD          := ld
 OBJCOPY     := objcopy
+NASM        := nasm
+
+# ======================= Bootloader (gnu-efi) =======================
+
+# gnu-efi dosyalarının yolları (Ubuntu paketi).
+# (Make'te satır sonu yorumu, değerin sonuna boşluk eklediği için yorumlar ayrı satırda.)
+EFI_INC     := /usr/include/efi
+EFI_LIB     := /usr/lib
+# Gerçek giriş noktası (_start): relocation'ları düzeltip efi_main'i çağırır
+EFI_CRT0    := $(EFI_LIB)/crt0-efi-$(ARCH).o
+# Bölüm yerleşimini tanımlayan linker script
+EFI_LDS     := $(EFI_LIB)/elf_$(ARCH)_efi.lds
 
 # -ffreestanding        : Hosted libc ortamı varsayma
 # -fpic                 : Konumdan bağımsız kod; firmware bizi herhangi bir adrese yükleyebilir
 # -fshort-wchar         : wchar_t 2 bayt olsun (UEFI CHAR16 = UTF-16)
 # -mno-red-zone         : Kesmeler yığının "red zone"unu bozabilir; firmware/kernel kodunda kapalı olmalı
 # -fno-stack-protector  : __stack_chk_fail gibi libc sembollerine ihtiyaç duyma
-# -maccumulate-outgoing-args : uefi_call_wrapper / MS ABI çağrıları için gerekli yığın düzeni
-CFLAGS      := -I$(EFI_INC) -I$(EFI_INC)/$(ARCH) \
-               -std=c11 -O2 -Wall -Wextra \
+# -maccumulate-outgoing-args : MS ABI çağrıları için önerilen yığın düzeni
+# -Iinclude             : Kernel ile ortak başlıklar (boot_info.h)
+# -DGNU_EFI_USE_MS_ABI  : EFIAPI = __attribute__((ms_abi)). UEFI firmware fonksiyonları
+#                         ve Debian'ın libefi.a'sındaki EFIAPI fonksiyonlar (CopyMem, SetMem...)
+#                         Microsoft x64 ABI'siyle derlenmiş; başlıklar da öyle demeli.
+#   Not: Eski -DEFI_FUNCTION_WRAPPER modunda EFIAPI boş kalır (System V) ve
+#   CopyMem gibi kütüphane fonksiyonları yanlış register'lardan argüman okur
+#   (Aşama 2'de kernel'in belleğe hiç kopyalanmamasının nedeni buydu).
+BOOT_CFLAGS := -I$(EFI_INC) -I$(EFI_INC)/$(ARCH) -Iinclude \
+               -std=c11 -O2 -Wall -Wextra -MMD -MP \
                -ffreestanding -fpic -fshort-wchar -mno-red-zone \
                -fno-stack-protector -fno-stack-check -fno-strict-aliasing \
-               -maccumulate-outgoing-args -DEFI_FUNCTION_WRAPPER
+               -maccumulate-outgoing-args -DGNU_EFI_USE_MS_ABI
 
 # -shared -Bsymbolic : Paylaşımlı nesne üret; relocation'ları crt0 çalışma anında düzeltir
 # -nostdlib          : Sistem libc'sini bağlama
-LDFLAGS     := -nostdlib -znocombreloc -shared -Bsymbolic \
-               -T $(EFI_LDS) -L $(EFI_LIB)
-LIBS        := -lgnuefi -lefi
+BOOT_LDFLAGS := -nostdlib -znocombreloc -shared -Bsymbolic \
+                -T $(EFI_LDS) -L $(EFI_LIB)
+BOOT_LIBS    := -lgnuefi -lefi
 
 # objcopy: ELF'ten yalnızca gereken bölümleri alıp PE32+ EFI uygulamasına çevir.
 # -O pei-x86-64   = yalnızca ÇIKTI formatı PE32+ (girdi ELF otomatik tanınır).
@@ -47,24 +70,77 @@ OBJCOPY_FLAGS := -j .text -j .sdata -j .data -j .rodata -j .dynamic -j .dynsym \
                  -j .rel -j .rela -j .rel.* -j .rela.* -j .reloc \
                  -O pei-$(subst _,-,$(ARCH)) --subsystem=10
 
+BOOT_OBJ    := $(BUILD_DIR)/boot/main.o
+
+# ======================= Kernel (freestanding) =======================
+
+# Ortak kernel kodu + seçilen mimarinin kodu
+KERNEL_SRC_C   := $(wildcard kernel/*.c) $(wildcard arch/$(ARCH)/*.c)
+KERNEL_SRC_ASM := $(wildcard arch/$(ARCH)/*.asm)
+KERNEL_OBJ     := $(patsubst %.c,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRC_C)) \
+                  $(patsubst %.asm,$(BUILD_DIR)/kernel/%.asm.o,$(KERNEL_SRC_ASM))
+KERNEL_LDS     := arch/$(ARCH)/linker.ld
+
+# -fno-pie -fno-pic      : Kernel sabit adrese (0x100000) bağlanır; Ubuntu gcc'si varsayılan PIE üretir
+# -mgeneral-regs-only    : SSE/FPU register'ı kullanma; kesme anında bunları kaydetmemiz gerekmesin
+# -mno-red-zone          : Kesme, fonksiyonun yığın altındaki 128 baytını ezebilir
+# -fno-asynchronous-unwind-tables : C++ istisnası/backtrace tabloları (.eh_frame) gereksiz
+# -fcf-protection=none   : Ubuntu'nun varsayılan CET (endbr64) eklemesini kapat
+# -fno-tree-loop-distribute-patterns : Döngüleri memset/memcpy çağrısına çevirme (bkz. kernel/string.c)
+# -g                     : GDB için debug bilgisi (dosyada kalır, belleğe yüklenmez)
+KERNEL_CFLAGS := -Iinclude -Ikernel \
+                 -std=c11 -O2 -g -Wall -Wextra -MMD -MP \
+                 -ffreestanding -fno-pie -fno-pic -fno-stack-protector -fno-stack-check \
+                 -mno-red-zone -mgeneral-regs-only \
+                 -fno-asynchronous-unwind-tables -fno-unwind-tables -fcf-protection=none \
+                 -fno-tree-loop-distribute-patterns
+
+# -static -nostdlib        : Tek parça, hiçbir kütüphaneye bağlı olmayan ELF
+# -z max-page-size=0x1000  : Segment hizası 4 KiB (varsayılan 2 MiB değil)
+# --build-id=none          : Gereksiz .note bölümü üretme
+KERNEL_LDFLAGS := -nostdlib -static -T $(KERNEL_LDS) -z max-page-size=0x1000 --build-id=none
+
+# ======================= Kurallar =======================
+
 .PHONY: all run test clean
 
-all: $(EFI_TARGET)
+all: $(EFI_TARGET) $(KERNEL_ESP)
 
-$(BUILD_DIR)/bootx64.o: $(BOOT_DIR)/main.c
-	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+# --- Bootloader ---
+$(BOOT_OBJ): boot/uefi/main.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BOOT_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/bootx64.so: $(BUILD_DIR)/bootx64.o
-	$(LD) $(LDFLAGS) $(EFI_CRT0) $< -o $@ $(LIBS)
+$(BUILD_DIR)/bootx64.so: $(BOOT_OBJ)
+	$(LD) $(BOOT_LDFLAGS) $(EFI_CRT0) $< -o $@ $(BOOT_LIBS)
 
 $(BUILD_DIR)/bootx64.efi: $(BUILD_DIR)/bootx64.so
 	$(OBJCOPY) $(OBJCOPY_FLAGS) $< $@
 
-# ESP (EFI System Partition) dizin yapısını oluştur; QEMU bunu sanal FAT disk olarak sunar.
+# --- Kernel ---
+$(BUILD_DIR)/kernel/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
+
+# -f elf64: 64-bit ELF nesnesi · -g -F dwarf: GDB için debug bilgisi
+$(BUILD_DIR)/kernel/%.asm.o: %.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf64 -g -F dwarf $< -o $@
+
+$(KERNEL_ELF): $(KERNEL_OBJ) $(KERNEL_LDS)
+	$(LD) $(KERNEL_LDFLAGS) $(KERNEL_OBJ) -o $@
+
+# --- ESP (EFI System Partition) dizin yapısı; QEMU bunu sanal FAT disk olarak sunar ---
 $(EFI_TARGET): $(BUILD_DIR)/bootx64.efi
 	@mkdir -p $(dir $@)
 	cp $< $@
+
+$(KERNEL_ESP): $(KERNEL_ELF)
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# -MMD ile üretilen başlık bağımlılıkları (.h değişince ilgili .c yeniden derlenir)
+-include $(BOOT_OBJ:.o=.d) $(KERNEL_OBJ:.o=.d)
 
 run: all
 	./run.sh
@@ -73,4 +149,4 @@ test: all
 	./run.sh --test
 
 clean:
-	rm -rf $(BUILD_DIR)
+	rm -rf build

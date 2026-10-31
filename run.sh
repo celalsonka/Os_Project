@@ -6,9 +6,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-BUILD=build
+BUILD=build/x86_64
 ESP=$BUILD/esp
-EXPECTED="Asama 1 tamamlandi"   # boot/uefi/main.c sonunda yazdırılır
+EXPECTED="Kernel: Asama 2 tamamlandi"   # kernel/main.c sonunda yazdırılır (bootloader değil!)
 
 # OVMF firmware dosyaları (Ubuntu 'ovmf' paketi).
 #  CODE: firmware kodu, salt okunur.
@@ -22,17 +22,17 @@ OVMF_VARS=$BUILD/OVMF_VARS_4M.fd
 [ -f "$OVMF_VARS" ] || cp "$OVMF_VARS_SRC" "$OVMF_VARS"
 
 # /dev/kvm yazılabilirse donanım hızlandırma (KVM), değilse yazılım emülasyonu (TCG).
-# WSL2'de /dev/kvm var ama kullanıcı 'kvm' grubunda değilse yazılamaz → TCG.
+# WSL2'de /dev/kvm var ama kullanıcı 'kvm' grubunda değilse yazılamaz → TCG. // kvm ve TCG: QEMU'nun iki farklı hızlandırma modu. KVM, Linux çekirdeği tarafından sağlanan donanım hızlandırmasıdır ve sanal makinelerin daha hızlı çalışmasını sağlar. TCG (Tiny Code Generator), yazılım tabanlı bir emülasyon yöntemidir ve donanım hızlandırması yoksa kullanılır.
 if [ -w /dev/kvm ]; then ACCEL=kvm; else ACCEL=tcg; fi
 
 QEMU_ARGS=(
-    -machine q35 -accel "$ACCEL" -m 256M
+    -machine q35 -accel "$ACCEL" -m 256M  # Q35 anakart modeli, 256 MB RAM
     # pflash: OVMF'yi gerçek bir anakarttaki flash çipi gibi bağla.
-    -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF_CODE"
-    -drive if=pflash,format=raw,unit=1,file="$OVMF_VARS"
-    # QEMU'nun sanal FAT sürücüsü: build/esp klasörünü FAT diski gibi gösterir.
+    -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF_CODE"   # OVMF kodu salt okunur
+    -drive if=pflash,format=raw,unit=1,file="$OVMF_VARS"               # OVMF değişkenleri yazılabilir
+    # QEMU'nun sanal FAT sürücüsü: build/x86_64/esp klasörünü FAT diski gibi gösterir.
     # Disk imajı (dd) gerekmez. OVMF, EFI/BOOT/BOOTX64.EFI'yi bulup çalıştırır.
-    -drive file=fat:rw:"$ESP",format=raw
+    -drive file=fat:rw:"$ESP",format=raw        # ESP klasörünü FAT sürücüsü olarak bağla
     -net none        # Ağdan (PXE) boot denemesini kapat, açılış hızlansın
 )
 

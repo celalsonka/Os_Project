@@ -21,7 +21,7 @@ Sistem iki ortamda çalışacak şekilde tasarlanır:
 ## Proje planı
 - [x] Aşama 0: Hello World EFI uygulaması, QEMU+OVMF'de çalışır (x86_64)
 - [x] Aşama 1: UEFI memory map ve GOP framebuffer bilgisini alma (x86_64)
-- [ ] Aşama 2: Kernel'i yükleme, ExitBootServices(), kontrolü kernel'e devretme
+- [x] Aşama 2: Kernel'i yükleme, ExitBootServices(), kontrolü kernel'e devretme (x86_64)
 - [ ] Aşama 3: Freestanding C kernel ortamı (libc yok); ortak kod / mimariye özel kod ayrımı
 - [ ] Aşama 4: Framebuffer üzerinden yazı yazma
 - [ ] Aşama 5: Kesmeler (x86_64: GDT/IDT · aarch64: exception vector table, GIC)
@@ -45,9 +45,10 @@ Sistem iki ortamda çalışacak şekilde tasarlanır:
   temel debug kanalıdır.
 
 ## Hedeflenen klasör yapısı
-Kod büyüdükçe bu yapıya geçilir (şu an yalnızca `boot/uefi/main.c` var):
+Kod büyüdükçe bu yapıya geçilir (Aşama 2 itibarıyla `boot/`, `include/`, `kernel/`, `arch/x86_64/` var):
 ```
 boot/uefi/          UEFI bootloader (x86_64: BOOTX64.EFI)
+include/            Bootloader ile kernel'in ortak başlıkları (boot_info.h)
 kernel/             Mimariden bağımsız kernel kodu
 arch/x86_64/        x86_64'e özel kod (GDT, IDT, port I/O ...)
 arch/aarch64/       aarch64'e özel kod (exception vektörleri, UART ...)
@@ -64,7 +65,7 @@ Makefile hedefi `ARCH` değişkeniyle seçilir (varsayılan `x86_64`), ör. `mak
 - aarch64 için cross-compiler gerekecek (ör. `gcc-aarch64-linux-gnu` veya clang/lld);
   seçim Pi kararıyla birlikte yapılacak.
 - Test: QEMU (+ OVMF), GDB ile debug.
-- Disk imajı/dd yok: `build/esp/` klasörü QEMU'ya `-drive file=fat:rw:build/esp,format=raw`
+- Disk imajı/dd yok: `build/x86_64/esp/` klasörü QEMU'ya `-drive file=fat:rw:...,format=raw`
   ile verilir. OVMF pflash ile bağlanır (CODE salt okunur, VARS'ın build/ kopyası).
 
 ## Ortam
@@ -76,18 +77,32 @@ Makefile hedefi `ARCH` değişkeniyle seçilir (varsayılan `x86_64`), ör. `mak
 - OVMF: `/usr/share/OVMF/OVMF_CODE_4M.fd`, `/usr/share/OVMF/OVMF_VARS_4M.fd`
 - gnu-efi: `/usr/include/efi`, `/usr/lib/{crt0-efi-x86_64.o,elf_x86_64_efi.lds,libefi.a,libgnuefi.a}`
 - binutils 2.46'da `objcopy --target efi-app-x86_64` YOK → `-O pei-x86-64 --subsystem=10` kullan.
+- **gnu-efi ABI:** Debian'ın `libefi.a`'sı `GNU_EFI_USE_MS_ABI` ile derlenmiş (EFIAPI fonksiyonları
+  `CopyMem`, `SetMem` vb. ms_abi). Bootloader `-DGNU_EFI_USE_MS_ABI` ile derlenmeli;
+  `-DEFI_FUNCTION_WRAPPER` ile bu fonksiyonlar yanlış register'lardan argüman okur (sessiz bellek bozulması).
+  `efi_main` ise libgnuefi'nin `_entry`'si tarafından System V ile çağrılır → `EFIAPI` YAZILMAZ.
 - **Henüz kurulu değil (Pi aşamasında gerekecek):** aarch64 cross-compiler,
   `qemu-system-aarch64`, aarch64 UEFI firmware (AAVMF/edk2-aarch64; UEFI yolu seçilirse).
 - sudo şifresi girilemez; eksik paket olursa kurulum komutunu kullanıcıya ver.
 
 ## Yapı ve komutlar
-- `boot/uefi/main.c` — UEFI bootloader (memory map + GOP bilgisini alır, yazdırır)
+- `boot/uefi/main.c` — UEFI bootloader: ESP'den `\kernel.elf`'i okur, ELF segmentlerini yükler,
+  `struct boot_info`'yu doldurur, `ExitBootServices()` çağırıp kernel'e atlar (System V, RDI = boot_info).
+- `include/boot_info.h` — Bootloader/kernel sözleşmesi (memory map, framebuffer renk maskeleri, ACPI RSDP, DTB).
+  UEFI memory map'i sade tiplere çevrilip bitişik bölgeler birleştirilir (~118 girdi → ~36 bölge).
+  BootServices/Loader bölgeleri `MEM_BOOTLOADER_RECLAIMABLE`: firmware sayfa tabloları, GDT/IDT ve
+  boot_info orada; kernel kendi yapılarını kurmadan bunları kullanmamalı.
+- Kernel: `arch/x86_64/entry.asm` (cli, kendi 16 KiB yığını, `kernel_main` çağrısı),
+  `arch/x86_64/linker.ld` (0x100000 fiziksel adrese bağlı), `arch/x86_64/serial.c` (COM1),
+  `kernel/arch.h` (mimari arayüzü), `kernel/main.c`, `kernel/string.c` (memset/memcpy...).
+  Kernel belleği UEFI'den OS tipi `0x80000000` ile ayrılır (memory map'te `Kernel` olarak görünür).
 - `Makefile` — `make` (derle), `make run` (pencereli), `make test` (headless), `make clean`
-- `run.sh` — QEMU başlatıcı. `--test` modunda seri port logunda (`build/serial.log`)
-  beklenen yazıyı arar, monitörden `screendump` ile `build/screen.png` alır.
+- `run.sh` — QEMU başlatıcı. `--test` modunda seri port logunda (`build/x86_64/serial.log`)
+  beklenen yazıyı (kernel'in yazdığı satır) arar, monitörden `screendump` ile
+  `build/x86_64/screen.png` alır.
   Doğrulamada screen.png'yi görsel olarak da kontrol et.
-- Bootloader, framebuffer'a doğrudan R-G-B üç kare çizer (sağ üst); screen.png'de
-  doğru renk ve konumda görünmeleri framebuffer adresi/pitch/format doğrulamasıdır.
+- Kernel ekranı laciverte boyar, sağ üste R-G-B üç kare ve sol üste beyaz şerit çizer;
+  screen.png'de doğru renk ve konumda görünmeleri framebuffer/boot_info doğrulamasıdır.
 - QEMU (q35, 256M) referans değerleri: GOP 1280x800 BGRX, framebuffer 0x80000000;
   memory map ~118 girdi. Reserved/MMIO girdileri (ör. 0xE0000000 PCIe ECAM) RAM değildir.
 
