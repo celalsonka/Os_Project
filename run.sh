@@ -2,8 +2,9 @@
 # run.sh — build/os.img'yi QEMU ile çalıştırır.
 #   ./run.sh         pencereli (make run); seri çıktı bu terminale gelir
 #   ./run.sh --test  başsız (make test): açılışı bekler, QEMU monitöründen tuş gönderip
-#                    klavye/komut satırı/font değişimini sınar, ekran görüntüsü alır:
-#                    build/screen.png (açılış + komut), build/screen2.png (font değişimi)
+#                    sistemi uçtan uca sınar ve ekran görüntüleri alır:
+#                    screen.png  klavye (Türkçe Q)       screen2.png font değişimi + kaydırma
+#                    screen3.png disk, programlar, görevler   screen4.png çekirdek istisnası
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -52,8 +53,8 @@ keys() {
     for k in "$@"; do echo "sendkey $k" >&3; sleep 0.15; done
 }
 
-# type_text <metin>: ASCII harf/rakam/boşluk yazar. Türkçe Q'da 'i' harfi
-# ABD düzenindeki ' tuşundadır (o yerde ı var).
+# type_text <metin>: ASCII harf/rakam/boşluk/./& yazar. Türkçe Q'da 'i' harfi ABD
+# düzenindeki ' tuşunda (o yerde ı var), '.' / tuşunda, '&' Shift+6'da.
 type_text() {
     local s=$1 c
     for ((n = 0; n < ${#s}; n++)); do
@@ -61,6 +62,8 @@ type_text() {
         case $c in
             ' ') keys spc ;;
             i) keys apostrophe ;;
+            .) keys slash ;;
+            '&') keys shift-6 ;;
             [A-Z]) keys "shift-${c,,}" ;;
             *) keys "$c" ;;
         esac
@@ -95,8 +98,45 @@ wait_for "Son satir" 20
 echo "Font değişimi ve kaydırma tamam: terminus32"
 sleep 1
 echo "screendump $BUILD/screen2.png -f png" >&3
+sleep 1
+
+# run <komut> <beklenen>: komutu yaz, Enter'a bas, çıktıda beklenen satırı bekle.
+run() {
+    type_text "$1"; keys ret
+    wait_for "$2" 30
+}
+
+# 3) Disk + dosya sistemi, kullanıcı modu, sistem çağrıları, görevler. Görev numaraları
+#    sırayla verilir: merhaba 1, sayac 2, hata 3, sonsuz 4.
+run "font terminus16" "Font : terminus16"
+run "dosyalar" "  merhaba "
+run "oku benioku.txt" "Bu dosya diskteki tar"
+run "calistir merhaba" "Merhaba! Ben kullanıcı modunda çalışan bir programım, görev numaram 1"
+echo "Disk ve kullanıcı modu tamam: dosya okundu, program halka 3'te çalıştı"
+run "calistir sayac &" "\\[2\\] sayac arka planda"
+run "gorevler" "  2 .*sayac"
+wait_for "sayac: 5" 30
+echo "Çok görevlilik tamam: sayac arka planda çalışırken komut satırı yanıt verdi"
+run "calistir hata" "Program hatasi: #PF.*adres 0x100000"
+wait_for "\\[hata\\] gorev 3 sonlandirildi" 10
+echo "Bellek koruması tamam: program çekirdeğe yazamadı, yalnızca o sonlandı"
+run "calistir sonsuz &" "\\[4\\] sonsuz arka planda"
+run "zaman" "Açılıştan beri"
+run "durdur 4" "Görev 4 durduruldu"
+run "gorevler" "  0    hazir    kabuk"
+echo "Kesintili zamanlayıcı tamam: sonsuz döngü sistemi kilitlemedi, durduruldu"
+sleep 1
+echo "screendump $BUILD/screen3.png -f png" >&3
+sleep 1
+
+# 4) Çekirdek istisnası: sıfıra bölme -> yazmaç dökümü ve panic (sistem durur)
+run "istisna" "ISTISNA: #DE Sifira bolme"
+wait_for "PANIC: cekirdekte islemci istisnasi" 10
+echo "İstisna işleyicisi tamam: #DE yakalandı, yazmaçlar döküldü"
+sleep 1
+echo "screendump $BUILD/screen4.png -f png" >&3
 sleep 2
 echo quit >&3
 exec 3>&-
 sleep 1
-echo "BAŞARILI. Ekran görüntüleri: $BUILD/screen.png, $BUILD/screen2.png"
+echo "BAŞARILI. Ekran görüntüleri: $BUILD/screen{,2,3,4}.png"

@@ -1,8 +1,11 @@
 /*
  * main.c — Kernel'in mimariden bağımsız giriş noktası.
  *
- * arch/x86_64/entry.asm yığını ve .bss'i hazırlayıp buraya gelir. Sıra:
- * seri port -> boot_info denetimi -> font ve ekran -> testler -> bellek haritası -> komut satırı.
+ * arch/x86_64/entry.asm yığını ve .bss'i hazırlayıp buraya gelir. Sıra önemli:
+ *   seri port, ekran        -> hata olursa görebilelim
+ *   GDT/IDT/PIC (arch_init) -> işlemci hataları artık raporlanır
+ *   PMM -> sayfalama -> heap -> görevler (her biri bir öncekinin üstüne kurulur)
+ *   testler, disk, kesmeleri aç -> komut satırı (ilk görev "kabuk" olarak devam eder)
  */
 #include <stddef.h>
 
@@ -11,11 +14,14 @@
 #include "fb.h"
 #include "fbcon.h"
 #include "font.h"
+#include "fs.h"
+#include "heap.h"
 #include "kprintf.h"
-#include "memmap.h"
+#include "pmm.h"
 #include "panic.h"
 #include "selftest.h"
 #include "shell.h"
+#include "task.h"
 
 /* boot_info düzeni boot/stage2.asm'deki BI_* sabitleriyle aynı olmalı. */
 _Static_assert(offsetof(struct boot_info, version) == 8, "BI_VERSION");
@@ -60,9 +66,21 @@ void kernel_main(struct boot_info *bi)
     else
         kprintf("Uyari: framebuffer yok, yalnizca seri port kullaniliyor\n");
 
+    arch_init();
+    pmm_init(bi);
+    arch_paging_init(bi);
+    heap_init();
+    task_init();
+
     print_banner();
     selftest_run();
-    memmap_print(bi);
+    kprintf("Bellek: %lu MiB boş, kesmeler, sayfalama, heap ve görevler hazır\n",
+            pmm_free_pages() * PAGE_SIZE / (1024 * 1024));
+    if (fs_init())
+        kprintf("Disk: dosya sistemi okundu ('dosyalar' yazın)\n");
+    else
+        kprintf("Disk: dosya sistemi bulunamadı\n");
+    arch_enable_interrupts();
     kprintf("Kernel hazir.\n");
     shell_run(bi);
 }

@@ -32,6 +32,7 @@ static uint32_t cols, rows;             /* 0 ise konsol kapalı (framebuffer yok
 static uint32_t cx, cy;                 /* İmleç: sıradaki karakterin hücresi */
 static uint8_t fg = COLOR_LIGHT_GRAY, bg = COLOR_BLACK;
 static struct utf8_decoder decoder;
+static bool cursor_visible;
 
 static void draw_cell(uint32_t x, uint32_t y, bool inverted)
 {
@@ -143,8 +144,13 @@ void fbcon_clear(void)
 void fbcon_putc(char c)
 {
     uint32_t cp;
-    if (cols && utf8_decode(&decoder, (uint8_t)c, &cp))
-        put_codepoint(cp);
+    if (!cols || !utf8_decode(&decoder, (uint8_t)c, &cp))
+        return;
+    if (cursor_visible)                 /* İmleç görünürken yazı gelirse (ör. arka plandaki */
+        draw_cell(cx, cy, false);       /* bir programdan) imleci eski yerinden sil, yenide çiz */
+    put_codepoint(cp);
+    if (cursor_visible)
+        draw_cell(cx, cy, true);
 }
 
 void fbcon_set_color(enum color new_fg, enum color new_bg)
@@ -155,6 +161,7 @@ void fbcon_set_color(enum color new_fg, enum color new_bg)
 
 void fbcon_cursor(bool visible)
 {
+    cursor_visible = visible;
     if (cols)
         draw_cell(cx, cy, visible);
 }

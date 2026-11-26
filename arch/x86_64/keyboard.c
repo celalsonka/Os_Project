@@ -7,11 +7,13 @@
  * varsayılan olarak "set 1" biçimine çevirir: basış = kod, bırakış = kod | 0x80.
  * Bazı tuşlar (sağ Alt = AltGr, keypad Enter) önce 0xE0 ön eki gönderir.
  *
- * Şimdilik kesme yok: durum yazmacını sürekli okuyarak (yoklama/polling) bayt bekliyoruz.
- * Denetleyiciyi BIOS'un kurduğu haliyle kullanıyoruz. Kaynak: OSDev "PS/2 Keyboard".
+ * Klavye her baytta IRQ 1 kesmesi üretir: kesme işleyicisi baytı okur, karaktere çevirir ve
+ * küçük bir halka tampona koyar; okuyan taraf (komut satırı) tampondan alır. Böylece
+ * işlemci tuş beklerken boşa dönmez. Denetleyiciyi BIOS'un kurduğu haliyle kullanıyoruz.
+ * Kaynak: OSDev "PS/2 Keyboard", "8042 PS/2 Controller".
  */
 #include "arch.h"
-#include "io.h"
+#include "x86_64.h"
 
 #define PS2_DATA          0x60
 #define PS2_STATUS        0x64
@@ -26,9 +28,12 @@
 #define SC_CAPS_LOCK      0x3A
 #define SC_ENTER          0x1C    /* 0xE0 ön ekiyle: keypad Enter */
 #define KEY_COUNT         0x58
+#define KEY_ESC           0x1B    /* Esc'nin karakter karşılığı */
+#define BUFFER_SIZE       64      /* 2'nin kuvveti: indeks "& (BUFFER_SIZE - 1)" ile sarar */
 
 /* Türkçe Q düzeni: tarama kodu -> Unicode kod noktası. 0 = karakter üretmeyen tuş. */
 static const uint16_t keymap_normal[KEY_COUNT] = {
+    [0x01] = KEY_ESC,
     [0x02] = '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '*', '-', '\b', '\t',
     [0x10] = 'q', 'w', 'e', 'r', 't', 'y', 'u', 0x0131 /* ı */, 'o', 'p',
              0x011F /* ğ */, 0x00FC /* ü */, '\n',
@@ -38,6 +43,7 @@ static const uint16_t keymap_normal[KEY_COUNT] = {
 };
 
 static const uint16_t keymap_shift[KEY_COUNT] = {
+    [0x01] = KEY_ESC,
     [0x02] = '!', '\'', '^', '+', '%', '&', '/', '(', ')', '=', '?', '_', '\b', '\t',
     [0x10] = 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P',
              0x011E /* Ğ */, 0x00DC /* Ü */, '\n',
@@ -61,20 +67,6 @@ static bool is_letter_key(uint8_t sc)
 {
     return (sc >= 0x10 && sc <= 0x1B) || (sc >= 0x1E && sc <= 0x28) ||
            (sc >= 0x2C && sc <= 0x34);
-}
-
-static uint8_t read_scancode(void)
-{
-    for (;;) {
-        uint8_t status = inb(PS2_STATUS);
-        if (!(status & STATUS_OUTPUT_FULL)) {
-            cpu_relax();
-            continue;
-        }
-        uint8_t byte = inb(PS2_DATA);   /* Okumak tamponu boşaltır */
-        if (!(status & STATUS_FROM_MOUSE))
-            return byte;
-    }
 }
 
 /* Bir tarama kodunu işler; karakter üretirse onu, üretmezse 0 döndürür. */
@@ -113,11 +105,37 @@ static uint32_t handle_scancode(uint8_t sc)
     return upper ? keymap_shift[key] : keymap_normal[key];
 }
 
-uint32_t arch_keyboard_read(void)
+/* Halka tampon: kesme işleyicisi "head"i, okuyan "tail"i ilerletir. Her indeksi tek bir taraf
+ * yazdığından (tek üretici, tek tüketici) kilide gerek yok. */
+static uint32_t buffer[BUFFER_SIZE];
+static volatile uint32_t head, tail;
+
+/* Denetleyicide bekleyen eski baytları (ör. BIOS sırasında basılan tuşlar) at. PIC kesmeyi
+ * sinyalin yükselen kenarında üretir: tampon dolu kalırsa yeni kenar oluşmaz, klavye susar. */
+void keyboard_init(void)
 {
-    for (;;) {
-        uint32_t c = handle_scancode(read_scancode());
-        if (c)
-            return c;
-    }
+    while (inb(PS2_STATUS) & STATUS_OUTPUT_FULL)
+        inb(PS2_DATA);
+}
+
+void keyboard_irq(void)
+{
+    uint8_t status = inb(PS2_STATUS);
+    if (!(status & STATUS_OUTPUT_FULL))
+        return;
+    uint8_t byte = inb(PS2_DATA);           /* Okumak denetleyicinin tamponunu boşaltır */
+    if (status & STATUS_FROM_MOUSE)
+        return;
+    uint32_t c = handle_scancode(byte);
+    if (c && head - tail < BUFFER_SIZE)     /* Tampon doluysa tuş düşer */
+        buffer[head++ & (BUFFER_SIZE - 1)] = c;
+}
+
+bool arch_keyboard_poll(uint32_t *c)
+{
+    if (tail == head)
+        return false;
+    *c = buffer[tail & (BUFFER_SIZE - 1)];
+    tail++;
+    return true;
 }

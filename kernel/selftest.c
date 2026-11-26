@@ -1,17 +1,20 @@
 /*
  * selftest.c — Mimariden bağımsız kodun açılış testleri.
  *
- * libc'yi kendimiz yazdığımız için hataları erken yakalamak önemli: yanlış biçimlenen
- * bir sayı ileride bellek adresi hatası gibi görünebilir. Beklenen değerler C
- * standardındaki printf davranışıdır (glibc ile aynı).
+ * libc'yi ve bellek yönetimini kendimiz yazdığımız için hataları erken yakalamak önemli:
+ * yanlış biçimlenen bir sayı ya da iki kez verilen bir sayfa, ileride bambaşka bir yerde
+ * anlaşılmaz bir çökme olarak görünür. printf beklentileri C standardındaki davranıştır.
  */
 #include "selftest.h"
 
 #include <stdint.h>
 
+#include "arch.h"
 #include "font.h"
+#include "heap.h"
 #include "kprintf.h"
 #include "panic.h"
+#include "pmm.h"
 #include "string.h"
 #include "utf8.h"
 
@@ -102,12 +105,77 @@ static void test_fonts(void)
           "bilinmeyen font etkin fontu bozmaz");
 }
 
+/* Ayrılan sayfalar farklı, hizalı, sıfırlanmış; serbest bırakınca sayaç geri geliyor. */
+static void test_pmm(void)
+{
+    enum { N = 64 };
+    uint64_t pages[N], before = pmm_free_pages();
+    bool ok = true;
+    for (int i = 0; i < N; i++) {
+        pages[i] = pmm_alloc();
+        ok = ok && pages[i] && pages[i] % PAGE_SIZE == 0 && *(uint64_t *)pages[i] == 0;
+        for (int j = 0; j < i; j++)
+            ok = ok && pages[i] != pages[j];
+    }
+    check(ok && pmm_free_pages() == before - N, "pmm_alloc: farkli, hizali, sifir");
+    for (int i = 0; i < N; i++)
+        pmm_free(pages[i]);
+    check(pmm_free_pages() == before, "pmm_free sayaci geri getirir");
+}
+
+/* Karışık ayır/bırak sonrası komşu birleştirme heap'i eski haline döndürmeli. */
+static void test_heap(void)
+{
+    size_t before = heap_free_bytes();
+    void *p[8];
+    for (int i = 0; i < 8; i++)
+        p[i] = kmalloc(100 * (i + 1));
+    bool ok = true;
+    for (int i = 0; i < 8; i++)
+        ok = ok && p[i] && (uintptr_t)p[i] % 16 == 0;
+    check(ok, "kmalloc: 16 bayt hizali");
+    memset(p[3], 0xAB, 400);                    /* Komşu bloğun başlığını bozmamalı */
+    for (int i = 0; i < 8; i += 2)              /* Önce tekler, sonra çiftler: delikler oluşur */
+        kfree(p[i]);
+    for (int i = 1; i < 8; i += 2)
+        kfree(p[i]);
+    check(heap_free_bytes() == before, "kfree: bloklar birlesir");
+    void *big = kmalloc(before - 64);
+    check(big != NULL, "parcalanma yok: buyuk blok ayrilabilir");
+    kfree(big);
+}
+
+/* Çekirdek adres alanının izinleri ve ayrı bir kullanıcı adres alanı. */
+static void test_paging(void)
+{
+    uint64_t phys;
+    int flags;
+    check(!arch_translate(0, 0, &phys, &flags), "adres 0 eslenmemis (NULL yakalanir)");
+    check(arch_translate(0, (uint64_t)&selftest_run, &phys, &flags) &&
+              (flags & MAP_EXEC) && !(flags & MAP_WRITE), "cekirdek kodu salt okunur");
+    check(arch_translate(0, (uint64_t)&passed, &phys, &flags) && (flags & MAP_WRITE) &&
+              !(flags & MAP_USER) && !(flags & MAP_EXEC), "cekirdek verisi: yazilir, NX, programa kapali");
+
+    uint64_t before = pmm_free_pages();
+    uint64_t space = arch_space_create();
+    uint64_t page = pmm_alloc();
+    bool ok = space && page && arch_map(space, USER_SPACE_BASE, page, MAP_USER | MAP_WRITE);
+    check(ok && arch_translate(space, USER_SPACE_BASE, &phys, &flags) && phys == page &&
+              (flags & MAP_USER), "kullanici adres alani");
+    check(!arch_translate(0, USER_SPACE_BASE, &phys, &flags), "adres alanlari ayri");
+    arch_space_destroy(space);                  /* Sayfa ve tablolar geri verilir */
+    check(pmm_free_pages() == before, "adres alani tamamen serbest birakilir");
+}
+
 void selftest_run(void)
 {
     test_kprintf();
     test_string();
     test_utf8();
     test_fonts();
+    test_pmm();
+    test_heap();
+    test_paging();
     kprintf("selftest: %d/%d basarili\n", passed, passed + failed);
     if (failed)
         panic("selftest: %d test basarisiz", failed);

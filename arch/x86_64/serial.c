@@ -5,7 +5,7 @@
  * kernel'in yazdıkları buradan görülür. Kaynak: OSDev "Serial Ports".
  */
 #include "arch.h"
-#include "io.h"
+#include "x86_64.h"
 
 #define COM1            0x3F8
 #define REG_DATA        0       /* Gönderilecek/alınan bayt (DLAB=0) */

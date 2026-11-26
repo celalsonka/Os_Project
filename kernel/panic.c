@@ -11,6 +11,7 @@
 
 void panic(const char *fmt, ...)
 {
+    arch_irq_save();                    /* Artık hiçbir görev ya da kesme araya girmesin */
     fbcon_set_color(COLOR_WHITE, COLOR_RED);
     kprintf("\nPANIC: ");
     va_list ap;

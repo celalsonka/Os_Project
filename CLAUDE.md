@@ -20,7 +20,7 @@ Asıl amaç işletim sisteminin adımlarının ve işleyişinin **anlaşılması
 12. Kapsam koruması: yalnızca istenen aşamanın işi; ilgisiz yeniden düzenleme/biçim değişikliği yok. Yeni dosya eklemeden önce adını ve tek cümlelik amacını kullanıcıya söyle.
 
 ## Komutlar
-`make` (derle) · `make run` (pencereli QEMU) · `make test` (başsız; açılışı, klavyeyi ve font değişimini sınar, ekran görüntüsü alır) · `make clean`
+`make` (derle) · `make run` (pencereli QEMU) · `make test` (başsız; sistemi uçtan uca sınar, ekran görüntüleri alır) · `make clean`
 
 ## Belgeler (`Os_docs/os-gecis-paketi/docs/`)
 Bu belgeler eski UEFI kodundan **geçiş** için yazıldı; teknik içerikleri (boot süreci, tuzaklar, kaynaklar) geçerli,

@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "arch.h"
 #include "console.h"
 #include "string.h"
 
@@ -193,10 +194,14 @@ static void put_buffer(struct output *o, char c)
         o->buf[o->count] = c;
 }
 
+/* Kesmeler kapalıyken yazılır: başka bir görev araya girip satırları karıştıramaz,
+ * konsolun ortak durumu (imleç, UTF-8 çözücü) yarım kalmaz. */
 int kvprintf(const char *fmt, va_list ap)
 {
     struct output o = { .put = put_console };
+    uint64_t irq = arch_irq_save();
     format(&o, fmt, ap);
+    arch_irq_restore(irq);
     return (int)o.count;
 }
 
