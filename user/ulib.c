@@ -1,10 +1,10 @@
 /*
- * ulib.c — Kullanıcı programlarının giriş noktası ve yardımcıları.
+ * ulib.c — Entry point and helpers of user programs built with the host gcc.
  */
 #include "ulib.h"
 
-/* Çekirdek programı imajın ilk baytından başlatır (user.ld .text.entry'yi başa koyar);
- * argüman metninin adresi RDI'da, yani _start'ın ilk parametresinde gelir. */
+/* The kernel starts a program right after its header (user.ld puts .text.entry first);
+ * the address of the argument string arrives in RDI, i.e. as _start's first parameter. */
 __attribute__((section(".text.entry"))) _Noreturn void _start(const char *arg);
 
 void _start(const char *arg)

@@ -1,13 +1,12 @@
 /*
- * memmap.h — BIOS'tan gelen (E820) fiziksel bellek haritası.
- * İleride fiziksel bellek yöneticisi haritayı buradan okuyacak.
+ * memmap.h — The physical memory map from the BIOS (E820).
  */
 #ifndef MEMMAP_H
 #define MEMMAP_H
 
 #include "boot_info.h"
 
-/* Haritayı tablo olarak yazdırır ve kullanılabilir RAM toplamını verir. */
+/* Prints the map as a table with the total usable RAM. */
 void memmap_print(const struct boot_info *bi);
 
 #endif

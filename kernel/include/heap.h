@@ -1,5 +1,5 @@
 /*
- * heap.h — Çekirdek heap'i: değişken boyutlu bellek (kmalloc/kfree).
+ * heap.h — The kernel heap: variable-sized memory (kmalloc/kfree).
  */
 #ifndef HEAP_H
 #define HEAP_H
@@ -8,7 +8,7 @@
 
 void heap_init(void);
 
-/* 16 bayt hizalı bellek; yer yoksa NULL. */
+/* 16-byte aligned memory, or NULL if there is no room. */
 void *kmalloc(size_t size);
 void kfree(void *ptr);
 

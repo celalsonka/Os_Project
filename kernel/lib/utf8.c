@@ -1,25 +1,25 @@
 /*
- * utf8.c — UTF-8 kodlama/çözme.
+ * utf8.c — UTF-8 encoding and decoding.
  *
- *   0xxxxxxx                              1 bayt  (U+0000 - U+007F)
- *   110xxxxx 10xxxxxx                     2 bayt  (- U+07FF)
- *   1110xxxx 10xxxxxx 10xxxxxx            3 bayt  (- U+FFFF)
- *   11110xxx 10xxxxxx 10xxxxxx 10xxxxxx   4 bayt  (- U+10FFFF)
- * Kaynak: RFC 3629. (Gereksiz uzun kodlamalar burada reddedilmiyor; sadelik için.)
+ *   0xxxxxxx                              1 byte   (U+0000 - U+007F)
+ *   110xxxxx 10xxxxxx                     2 bytes  (- U+07FF)
+ *   1110xxxx 10xxxxxx 10xxxxxx            3 bytes  (- U+FFFF)
+ *   11110xxx 10xxxxxx 10xxxxxx 10xxxxxx   4 bytes  (- U+10FFFF)
+ * Source: RFC 3629. (Overlong encodings are not rejected here, for simplicity.)
  */
 #include "utf8.h"
 
 bool utf8_decode(struct utf8_decoder *d, uint8_t byte, uint32_t *out)
 {
     if (d->remaining > 0) {
-        if ((byte & 0xC0) == 0x80) {            /* Beklenen devam baytı */
+        if ((byte & 0xC0) == 0x80) {            /* The expected continuation byte */
             d->cp = (d->cp << 6) | (byte & 0x3F);
             if (--d->remaining > 0)
                 return false;
             *out = d->cp;
             return true;
         }
-        /* Dizi yarıda kesildi: yarım karakteri at, bu baytı yeni karakter say. */
+        /* The sequence was cut short: drop the partial character, treat this byte as new. */
         d->remaining = 0;
     }
 
@@ -36,7 +36,7 @@ bool utf8_decode(struct utf8_decoder *d, uint8_t byte, uint32_t *out)
     } else if ((byte & 0xF8) == 0xF0) {
         d->cp = byte & 0x07;
         d->remaining = 3;
-    } else {                                    /* Başta devam baytı ya da geçersiz */
+    } else {                                    /* A continuation byte first, or invalid */
         *out = UTF8_REPLACEMENT;
         return true;
     }

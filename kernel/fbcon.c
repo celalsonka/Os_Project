@@ -1,9 +1,9 @@
 /*
- * fbcon.c — Framebuffer metin konsolu.
+ * fbcon.c — Text console on the framebuffer.
  *
- * Ekrandaki her hücrenin karakterini ve rengini cells[] dizisinde de tutuyoruz.
- * Böylece kaydırırken framebuffer'dan okumak gerekmez (video belleğinden okumak
- * gerçek donanımda çok yavaştır) ve yalnızca değişen hücreler yeniden çizilir.
+ * The character and colours of every cell on the screen are also kept in cells[]. So
+ * scrolling never reads the framebuffer (reading video memory is very slow on real
+ * hardware), and only the cells that actually change are redrawn.
  */
 #include "fbcon.h"
 
@@ -16,20 +16,20 @@
 #define TAB_SIZE 8
 
 struct cell {
-    uint32_t cp;            /* Unicode kod noktası */
+    uint32_t cp;            /* Unicode code point */
     uint8_t fg, bg;         /* enum color */
 };
 
-/* VGA paleti (0xRRGGBB). Kaynak: IBM VGA / CGA 16 renk tablosu. */
+/* The VGA palette (0xRRGGBB). Source: the IBM VGA / CGA 16-colour table. */
 static const uint32_t palette_rgb[16] = {
     0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
     0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
 };
 
-static uint32_t palette[16];            /* Framebuffer piksel biçiminde */
+static uint32_t palette[16];            /* In the framebuffer's pixel format */
 static struct cell cells[MAX_ROWS][MAX_COLS];
-static uint32_t cols, rows;             /* 0 ise konsol kapalı (framebuffer yok) */
-static uint32_t cx, cy;                 /* İmleç: sıradaki karakterin hücresi */
+static uint32_t cols, rows;             /* 0: console off (no framebuffer) */
+static uint32_t cx, cy;                 /* Cursor: the cell of the next character */
 static uint8_t fg = COLOR_LIGHT_GRAY, bg = COLOR_BLACK;
 static struct utf8_decoder decoder;
 static bool cursor_visible;
@@ -48,7 +48,7 @@ static void draw_cell(uint32_t x, uint32_t y, bool inverted)
                    font_glyph(c->cp), f->stride, front, back);
 }
 
-/* Hücreyi değiştirir; yalnızca gerçekten değiştiyse çizer. */
+/* Changes a cell; draws it only if it really changed. */
 static void set_cell(uint32_t x, uint32_t y, uint32_t cp)
 {
     struct cell *c = &cells[y][x];
@@ -96,7 +96,7 @@ static void put_codepoint(uint32_t cp)
         if (cx >= cols)
             newline();
         break;
-    case '\b':                          /* Geri git (silmez); satır başındaysa üst satıra */
+    case '\b':                          /* Step back (does not erase); from column 0 to the line above */
         if (cx > 0) {
             cx--;
         } else if (cy > 0) {
@@ -105,7 +105,7 @@ static void put_codepoint(uint32_t cp)
         }
         break;
     default:
-        if (cp < 0x20)                  /* Diğer kontrol karakterleri yok sayılır */
+        if (cp < 0x20)                  /* Other control characters are ignored */
             break;
         set_cell(cx, cy, cp);
         if (++cx == cols)
@@ -132,7 +132,7 @@ void fbcon_clear(void)
 {
     if (!cols)
         return;
-    /* Izgaraya sığmayan kenar boşlukları dahil bütün ekranı boya */
+    /* Paint the whole screen, including margins the grid does not cover */
     const struct framebuffer_info *info = fb_info();
     fb_fill_rect(0, 0, info->width, info->height, palette[bg]);
     for (uint32_t y = 0; y < rows; y++)
@@ -146,8 +146,8 @@ void fbcon_putc(char c)
     uint32_t cp;
     if (!cols || !utf8_decode(&decoder, (uint8_t)c, &cp))
         return;
-    if (cursor_visible)                 /* İmleç görünürken yazı gelirse (ör. arka plandaki */
-        draw_cell(cx, cy, false);       /* bir programdan) imleci eski yerinden sil, yenide çiz */
+    if (cursor_visible)                 /* Output while the cursor is shown (e.g. from a */
+        draw_cell(cx, cy, false);       /* background program): move the cursor along */
     put_codepoint(cp);
     if (cursor_visible)
         draw_cell(cx, cy, true);

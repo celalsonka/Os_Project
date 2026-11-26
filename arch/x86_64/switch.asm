@@ -1,17 +1,18 @@
-; switch.asm — Görev değiştirme ve kullanıcı moduna geçiş.
+; switch.asm — Task switching and entering user mode.
 
 bits 64
 section .text
 
-USER_DS     equ 0x18 | 3        ; x86_64.h ile aynı
+USER_DS     equ 0x18 | 3        ; same as x86_64.h
 USER_CS     equ 0x20 | 3
-RFLAGS_IF   equ 0x202           ; IF (bit 9) = kesmeler açık; bit 1 her zaman 1
+RFLAGS_IF   equ 0x202           ; IF (bit 9) = interrupts on; bit 1 is always 1
 
 ; arch_context_switch(uint64_t *save_sp, uint64_t new_sp)
-; Şu anki görevin yığınına callee-saved yazmaçları (rbx, rbp, r12-r15) iter, RSP'yi
-; *save_sp'ye kaydeder, yeni görevin yığınına geçip onunkileri geri alır ve "ret" ile yeni
-; görevin kaldığı yere döner. Diğer yazmaçları C çağrı kuralı gereği çağıran zaten saklamıştır;
-; bu yüzden bağlam değiştirmek sadece bu 6 yazmaç + RSP'dir. Kaynak: xv6 swtch.S.
+; Pushes the callee-saved registers (rbx, rbp, r12-r15) on the current task's stack, saves
+; RSP in *save_sp, switches to the new task's stack, pops its registers and "ret"s to where
+; the new task left off. The other registers were already saved by the caller, as the C
+; calling convention requires, so a context switch is just these 6 registers + RSP.
+; Source: xv6 swtch.S.
 global arch_context_switch
 arch_context_switch:
     push rbp
@@ -30,11 +31,11 @@ arch_context_switch:
     pop rbp
     ret
 
-; arch_enter_user(uint64_t entry, uint64_t user_stack, uint64_t arg) — geri dönmez.
-; Halka 3'e "kesmeden dönüyormuş gibi" geçilir: iretq yığından RIP, CS, RFLAGS, RSP, SS alır;
-; CS'nin halka 3 seçicisi olması ayrıcalığı düşürür. Yazmaçlar sıfırlanır ki çekirdeğe ait
-; değerler kullanıcı programına sızmasın; yalnızca RDI programın ilk argümanını taşır.
-; Kaynak: OSDev "Getting to Ring 3".
+; arch_enter_user(uint64_t entry, uint64_t user_stack, uint64_t arg) — never returns.
+; Ring 3 is entered "as if returning from an interrupt": iretq pops RIP, CS, RFLAGS, RSP, SS;
+; a ring-3 CS selector lowers the privilege. Registers are cleared so that no kernel values
+; leak into the program; only RDI carries the program's first argument.
+; Source: OSDev "Getting to Ring 3".
 global arch_enter_user
 arch_enter_user:
     push USER_DS                ; SS
@@ -42,7 +43,7 @@ arch_enter_user:
     push RFLAGS_IF              ; RFLAGS
     push USER_CS                ; CS
     push rdi                    ; RIP
-    mov rdi, rdx                ; main'in argümanı (System V: ilk argüman RDI)
+    mov rdi, rdx                ; the argument (System V: first argument in RDI)
     xor eax, eax
     xor ebx, ebx
     xor ecx, ecx

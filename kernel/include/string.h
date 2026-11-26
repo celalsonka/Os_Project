@@ -1,7 +1,7 @@
 /*
- * string.h — libc'nin bellek/metin fonksiyonlarının kendi küçük sürümleri.
- * gcc, freestanding modda bile memcpy/memset/memmove/memcmp çağrısı üretebilir;
- * bu yüzden bu dördü bu adlarla var olmak zorunda.
+ * string.h — Our own versions of the C library's memory and string functions.
+ * gcc may emit calls to memcpy/memset/memmove/memcmp even in freestanding mode, so these
+ * four must exist under exactly these names.
  */
 #ifndef STRING_H
 #define STRING_H

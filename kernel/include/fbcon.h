@@ -1,8 +1,8 @@
 /*
- * fbcon.h — Framebuffer üzerinde metin konsolu.
+ * fbcon.h — Text console on the framebuffer.
  *
- * Ekran, etkin fontun glif boyutunda hücrelerden oluşan bir ızgaradır.
- * Girdi UTF-8 bayt akışıdır; '\n', '\r', '\t', '\b' anlaşılır, ekran dolunca yukarı kayar.
+ * The screen is a grid of cells the size of the active font's glyphs. Input is a UTF-8
+ * byte stream; '\n', '\r', '\t', '\b' are understood; the screen scrolls when full.
  */
 #ifndef FBCON_H
 #define FBCON_H
@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Klasik 16 renkli VGA paleti */
+/* The classic 16-colour VGA palette */
 enum color {
     COLOR_BLACK, COLOR_BLUE, COLOR_GREEN, COLOR_CYAN,
     COLOR_RED, COLOR_MAGENTA, COLOR_BROWN, COLOR_LIGHT_GRAY,
@@ -18,15 +18,15 @@ enum color {
     COLOR_LIGHT_RED, COLOR_LIGHT_MAGENTA, COLOR_YELLOW, COLOR_WHITE,
 };
 
-/* Izgarayı etkin fonta göre kurar ve ekranı temizler (font değişince de çağrılır).
- * fb_init başarısızsa çağrılmaz; o zaman diğer fonksiyonlar hiçbir şey yapmaz. */
+/* Sets up the grid for the active font and clears the screen (also after a font change).
+ * Not called if fb_init failed; the other functions then do nothing. */
 void fbcon_init(void);
 
 void fbcon_putc(char c);
 void fbcon_clear(void);
 void fbcon_set_color(enum color fg, enum color bg);
 
-/* İmleci (ters renkli hücre) gösterir/gizler. */
+/* Shows or hides the cursor (a cell with swapped colours). */
 void fbcon_cursor(bool visible);
 
 uint32_t fbcon_cols(void);

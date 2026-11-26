@@ -1,39 +1,39 @@
 /*
- * keyboard.c — PS/2 klavye sürücüsü (yoklama ile) ve Türkçe Q klavye düzeni.
+ * keyboard.c — PS/2 keyboard driver and the Turkish Q keyboard layout.
  *
- * Klavye her tuşa basıldığında ve bırakıldığında bir "tarama kodu" (scancode) gönderir.
- * Tarama kodu tuşun fiziksel yerini söyler, harfi söylemez; hangi harfin yazılacağına
- * klavye düzeni (burada Türkçe Q) karar verir. PS/2 denetleyicisi (8042) kodları
- * varsayılan olarak "set 1" biçimine çevirir: basış = kod, bırakış = kod | 0x80.
- * Bazı tuşlar (sağ Alt = AltGr, keypad Enter) önce 0xE0 ön eki gönderir.
+ * The keyboard sends a "scancode" whenever a key is pressed or released. A scancode tells
+ * the physical position of the key, not the letter; the keyboard layout (here Turkish Q)
+ * decides which character it produces. The PS/2 controller (8042) translates codes to
+ * "set 1" by default: press = code, release = code | 0x80. Some keys (right Alt = AltGr,
+ * keypad Enter) send a 0xE0 prefix first.
  *
- * Klavye her baytta IRQ 1 kesmesi üretir: kesme işleyicisi baytı okur, karaktere çevirir ve
- * çekirdeğe (kernel_key_pressed, kernel/tty.c) verir; tamponlama ve kimin okuyacağı oranın işi.
- * Ctrl + harf, terminal geleneğindeki kontrol karakterine çevrilir: Ctrl+C = 0x03.
- * Denetleyiciyi BIOS'un kurduğu haliyle kullanıyoruz.
- * Kaynak: OSDev "PS/2 Keyboard", "8042 PS/2 Controller".
+ * Every byte raises IRQ 1: the interrupt handler reads it, turns it into a character and
+ * hands it to the kernel (kernel_key_pressed, kernel/tty.c), which does the buffering and
+ * decides who reads it. Ctrl + letter becomes the traditional terminal control character:
+ * Ctrl+C = 0x03. The controller is used as the BIOS left it.
+ * Sources: OSDev "PS/2 Keyboard", "8042 PS/2 Controller".
  */
 #include "arch.h"
 #include "x86_64.h"
 
 #define PS2_DATA          0x60
 #define PS2_STATUS        0x64
-#define STATUS_OUTPUT_FULL 0x01   /* Okunacak bayt var */
-#define STATUS_FROM_MOUSE  0x20   /* Bayt fareden geldi (klavyeye ait değil) */
+#define STATUS_OUTPUT_FULL 0x01   /* A byte is waiting to be read */
+#define STATUS_FROM_MOUSE  0x20   /* The byte came from the mouse, not the keyboard */
 
-#define SC_RELEASE        0x80    /* Bırakış kodlarında 7. bit 1 */
+#define SC_RELEASE        0x80    /* Bit 7 is set in release codes */
 #define SC_EXTENDED       0xE0
 #define SC_LEFT_SHIFT     0x2A
 #define SC_RIGHT_SHIFT    0x36
-#define SC_CTRL           0x1D    /* 0xE0 ön ekiyle: sağ Ctrl */
-#define SC_ALT            0x38    /* 0xE0 ön ekiyle: sağ Alt (AltGr) */
+#define SC_CTRL           0x1D    /* With the 0xE0 prefix: right Ctrl */
+#define SC_ALT            0x38    /* With the 0xE0 prefix: right Alt (AltGr) */
 #define SC_CAPS_LOCK      0x3A
-#define SC_ENTER          0x1C    /* 0xE0 ön ekiyle: keypad Enter */
+#define SC_ENTER          0x1C    /* With the 0xE0 prefix: keypad Enter */
 #define KEY_COUNT         0x58
-#define KEY_ESC           0x1B    /* Esc'nin karakter karşılığı */
+#define KEY_ESC           0x1B    /* The character code of Esc */
 #define CONTROL_MASK      0x1F    /* Ctrl+A = 1 ... Ctrl+Z = 26 */
 
-/* Türkçe Q düzeni: tarama kodu -> Unicode kod noktası. 0 = karakter üretmeyen tuş. */
+/* Turkish Q layout: scancode -> Unicode code point. 0 = the key produces no character. */
 static const uint16_t keymap_normal[KEY_COUNT] = {
     [0x01] = KEY_ESC,
     [0x02] = '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '*', '-', '\b', '\t',
@@ -55,7 +55,7 @@ static const uint16_t keymap_shift[KEY_COUNT] = {
     [0x37] = '*', [0x39] = ' ', [0x56] = '>',
 };
 
-/* AltGr (sağ Alt) ile basılınca. */
+/* With AltGr (right Alt) held. */
 static const uint16_t keymap_altgr[KEY_COUNT] = {
     [0x03] = 0x00A3 /* £ */, '#', '$', 0x00BD /* ½ */, [0x08] = '{', '[', ']', '}', '\\', '|',
     [0x10] = '@', [0x12] = 0x20AC /* € */, [0x1B] = '~', [0x2B] = '`', [0x56] = '|',
@@ -63,15 +63,15 @@ static const uint16_t keymap_altgr[KEY_COUNT] = {
 
 static bool shift_down, ctrl_down, altgr_down, caps_lock, extended;
 
-/* Harf tuşları: Caps Lock yalnızca bunları etkiler. Türkçe Q'da üç harf sırası
- * kesintisiz (q..ü, a..i, z..ç), bu yüzden üç aralık yeterli. */
+/* Letter keys: Caps Lock affects only these. On Turkish Q the three letter rows are
+ * unbroken (q..ü, a..i, z..ç), so three ranges are enough. */
 static bool is_letter_key(uint8_t sc)
 {
     return (sc >= 0x10 && sc <= 0x1B) || (sc >= 0x1E && sc <= 0x28) ||
            (sc >= 0x2C && sc <= 0x34);
 }
 
-/* Bir tarama kodunu işler; karakter üretirse onu, üretmezse 0 döndürür. */
+/* Handles one scancode; returns the character it produces, or 0. */
 static uint32_t handle_scancode(uint8_t sc)
 {
     if (sc == SC_EXTENDED) {
@@ -81,7 +81,7 @@ static uint32_t handle_scancode(uint8_t sc)
     bool released = sc & SC_RELEASE;
     uint8_t key = sc & ~SC_RELEASE;
 
-    if (extended) {             /* Ön ekli tuşlardan yalnızca sağ Ctrl, AltGr ve keypad Enter */
+    if (extended) {             /* Of the prefixed keys only right Ctrl, AltGr and keypad Enter */
         extended = false;
         if (key == SC_CTRL)
             ctrl_down = !released;
@@ -107,7 +107,7 @@ static uint32_t handle_scancode(uint8_t sc)
         return 0;
     }
 
-    if (ctrl_down)              /* Yalnızca ASCII harflerin kontrol karakteri var */
+    if (ctrl_down)              /* Only ASCII letters have a control character */
         return keymap_normal[key] >= 'a' && keymap_normal[key] <= 'z'
                    ? keymap_normal[key] & CONTROL_MASK : 0;
     if (altgr_down)
@@ -116,8 +116,9 @@ static uint32_t handle_scancode(uint8_t sc)
     return upper ? keymap_shift[key] : keymap_normal[key];
 }
 
-/* Denetleyicide bekleyen eski baytları (ör. BIOS sırasında basılan tuşlar) at. PIC kesmeyi
- * sinyalin yükselen kenarında üretir: tampon dolu kalırsa yeni kenar oluşmaz, klavye susar. */
+/* Drops stale bytes waiting in the controller (e.g. keys pressed during the BIOS). The PIC
+ * triggers on the rising edge: if the buffer stays full no new edge comes and the keyboard
+ * falls silent. */
 void keyboard_init(void)
 {
     while (inb(PS2_STATUS) & STATUS_OUTPUT_FULL)
@@ -129,7 +130,7 @@ void keyboard_irq(void)
     uint8_t status = inb(PS2_STATUS);
     if (!(status & STATUS_OUTPUT_FULL))
         return;
-    uint8_t byte = inb(PS2_DATA);           /* Okumak denetleyicinin tamponunu boşaltır */
+    uint8_t byte = inb(PS2_DATA);           /* Reading empties the controller's buffer */
     if (status & STATUS_FROM_MOUSE)
         return;
     uint32_t c = handle_scancode(byte);

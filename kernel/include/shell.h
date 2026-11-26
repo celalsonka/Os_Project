@@ -1,5 +1,5 @@
 /*
- * shell.h — Klavyeden komut okuyup çalıştıran basit komut satırı.
+ * shell.h — The command line: reads commands from the keyboard and runs them.
  */
 #ifndef SHELL_H
 #define SHELL_H

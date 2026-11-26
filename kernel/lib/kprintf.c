@@ -1,9 +1,9 @@
 /*
- * kprintf.c — Biçimli yazdırma (printf'in küçük bir alt kümesi).
+ * kprintf.c — Formatted printing (a small subset of printf).
  *
- * Tek bir biçimlendirici (format) iki çıkışa hizmet eder: konsol (kprintf) ve
- * bellek tamponu (ksnprintf). Çıkış, bir fonksiyon işaretçisiyle seçilir.
- * Değişken sayıda argüman <stdarg.h>'ın va_list'iyle okunur (derleyicinin parçası, libc değil).
+ * One formatter (format) serves two outputs: the console (kprintf) and a memory buffer
+ * (ksnprintf); the output is chosen with a function pointer. The variable arguments are
+ * read with <stdarg.h>'s va_list (part of the compiler, not of a C library).
  */
 #include "kprintf.h"
 
@@ -17,12 +17,12 @@
 
 struct output {
     void (*put)(struct output *o, char c);
-    char *buf;          /* Yalnızca ksnprintf: hedef tampon ve boyutu */
+    char *buf;          /* ksnprintf only: target buffer and its size */
     size_t size;
-    size_t count;       /* Şimdiye kadar üretilen karakter sayısı */
+    size_t count;       /* Characters produced so far */
 };
 
-/* Sayı/metin yazımının ayrıştırılmış seçenekleri ("%-08lx" gibi) */
+/* Parsed options of one conversion (as in "%-08lx") */
 struct spec {
     bool left;          /* '-' */
     bool zero;          /* '0' */
@@ -43,8 +43,8 @@ static void emit_repeat(struct output *o, char c, int n)
         emit(o, c);
 }
 
-/* Metni genişliğe göre boşlukla doldurarak yazar. Genişlik karakter sayar:
- * UTF-8 devam baytları (10xxxxxx) yeni bir karakter başlatmaz. */
+/* Writes text padded with spaces to the width. The width counts characters:
+ * UTF-8 continuation bytes (10xxxxxx) do not start a new character. */
 static void emit_string(struct output *o, const char *s, size_t bytes, const struct spec *sp)
 {
     int chars = 0;
@@ -75,7 +75,7 @@ static void emit_number(struct output *o, uint64_t value, unsigned base, bool up
         emit_repeat(o, ' ', pad);
     if (negative)
         emit(o, '-');
-    if (!sp->left && sp->zero)          /* Sıfırlar işaretten sonra: -0042 */
+    if (!sp->left && sp->zero)          /* Zeros go after the sign: -0042 */
         emit_repeat(o, '0', pad);
     while (n)
         emit(o, tmp[--n]);
@@ -103,7 +103,7 @@ static uint64_t unsigned_arg(va_list *ap, enum length len)
     }
 }
 
-/* Bir '%' belirtecini (yüzde işaretinden sonrasını) işler; belirtecin sonunu döndürür. */
+/* Handles one conversion (what follows a '%'); returns where it ends. */
 static const char *format_one(struct output *o, const char *f, va_list *ap)
 {
     struct spec sp = { 0 };
@@ -134,7 +134,7 @@ static const char *format_one(struct output *o, const char *f, va_list *ap)
     case 'd':
     case 'i': {
         int64_t v = signed_arg(ap, len);
-        /* -v yerine 0-(uint64_t)v: en küçük negatif sayıda taşma olmasın */
+        /* 0-(uint64_t)v instead of -v: no overflow for the most negative number */
         emit_number(o, v < 0 ? 0 - (uint64_t)v : (uint64_t)v, 10, false, v < 0, &sp);
         break;
     }
@@ -161,8 +161,8 @@ static const char *format_one(struct output *o, const char *f, va_list *ap)
         break;
     }
     case '%': emit(o, '%'); break;
-    case '\0': return f - 1;            /* Metin '%' ile bitti: döngü sonlansın */
-    default:                            /* Bilinmeyen belirteç: olduğu gibi yaz */
+    case '\0': return f - 1;            /* The text ended with '%': stop the loop */
+    default:                            /* Unknown conversion: print it as it is */
         emit(o, '%');
         emit(o, *f);
     }
@@ -172,7 +172,7 @@ static const char *format_one(struct output *o, const char *f, va_list *ap)
 static void format(struct output *o, const char *fmt, va_list ap)
 {
     va_list args;
-    va_copy(args, ap);                  /* Yardımcılara işaretçiyle verebilmek için */
+    va_copy(args, ap);                  /* So that helpers can take it by pointer */
     for (const char *f = fmt; *f; f++) {
         if (*f == '%')
             f = format_one(o, f + 1, &args);
@@ -190,12 +190,12 @@ static void put_console(struct output *o, char c)
 
 static void put_buffer(struct output *o, char c)
 {
-    if (o->count + 1 < o->size)         /* Sonlandırıcı '\0' için yer bırak */
+    if (o->count + 1 < o->size)         /* Leave room for the terminating '\0' */
         o->buf[o->count] = c;
 }
 
-/* Kesmeler kapalıyken yazılır: başka bir görev araya girip satırları karıştıramaz,
- * konsolun ortak durumu (imleç, UTF-8 çözücü) yarım kalmaz. */
+/* Printed with interrupts disabled: no other task can interleave its lines, and the
+ * console's shared state (cursor, UTF-8 decoder) is never left half-updated. */
 int kvprintf(const char *fmt, va_list ap)
 {
     struct output o = { .put = put_console };

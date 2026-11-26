@@ -99,7 +99,7 @@
 - Sonuçlar ve riskler: çıkış kodu ebeveyn alana kadar "zombi" saklanır; ebeveynsiz (arka plan) görev bitince hemen toplanır. Argüman tek metin (argv yok). Ön plan, wait süresince çocuğa devredilir (süreç grubu kavramının en sade hali).
 
 ### K12 — Dosya sistemi: kendi basit biçimimiz, ardışık bloklar, bütün dosya okuma/yazma
-- Tarih / Durum: 2026-11-26 / Önerildi
+- Tarih / Durum: 2026-11-26 / **Yerine geçildi (K15)**
 - Soru: Yazılabilir dosya sistemi hangi biçimde olacak?
 - Seçenekler: (A) tar'ı yazılabilir yapmak · (B) FAT16 · (C) kendi biçimimiz: süper blok + 64 girdilik düz tablo + blok bitmap'i, dosyalar ardışık
 - Karar: **C** — çekirdek tarafı ~250 satır, her bayt anlatılabilir; aynı biçim sistem bölümünde de kullanıldı, tar kaldırıldı.
@@ -116,13 +116,38 @@
 - Sonuçlar ve riskler: `q35` makinesinde IDE yok (AHCI): orada iki bölüm de bağlanamaz, sistem dosyasız açılır.
 
 ### K14 — OS içinde programlama: kendi küçük dilimiz + yorumlayıcı (derleyici değil)
-- Tarih / Durum: 2026-11-26 / Önerildi
+- Tarih / Durum: 2026-11-26 / **Yerine geçildi (K16)** — kullanıcı C istedi
 - Soru: Kullanıcı OS çalışırken yazdığı programı nasıl çalıştıracak?
 - Seçenekler: (A) C derleyicisi yazmak · (B) hazır derleyici taşımak (tcc, chibicc) · (C) küçük assembler · (D) kendi dilimiz + yorumlayıcı
 - Karar: **D** — ~570 satırlık tek kullanıcı programı; sözcükleyici + özyinelemeli iniş, AST'siz doğrudan çalıştırma.
 - Neden: A çok büyük; B "başkasının kodu yok" kuralına aykırı; C kullanımı zor ve öğretici değeri dar.
 - Kaynak: R. Nystrom, "Crafting Interpreters".
 - Sonuçlar ve riskler: yalnızca tam sayı ve en çok 127 baytlık metin; fonksiyon/dizi yok; program en çok 1024 sözcük.
+
+### K15 — Dosya sistemi: FAT16 (kök dizin, 8.3 adlar)
+- Tarih / Durum: 2026-11-26 / Önerildi (kullanıcı "FAT16 ya da daha iyisi" dedi)
+- Seçenekler: (A) kendi biçimimiz (K12) · (B) FAT16 · (C) ext2
+- Karar: **B** — belgelenmiş standart; Linux okur/yazar (`mkfs.fat`, `mcopy`, `fsck.fat`); kendi ana makine aracımız
+  gereksizleşti; küme zinciri parçalanma sorununu çözer. ext2 (i-node, blok grupları) kodu birkaç kat büyütürdü.
+- Kanıt: çekirdeğin yazdığı disk `fsck.fat -n` ile temiz; Linux `mtype` ile OS'te yazılan dosyayı ve derlenen programı okuyor.
+- Sonuçlar ve riskler: yalnızca kök dizin ve 8.3 ad (LFN yok, okunurken atlanır); tarih sabit (saat sürücüsü yok);
+  FAT ve kök dizin bellekte tutulur.
+
+### K16 — OS içinde programlama: kendi C derleyicimiz (C alt kümesi → x86-64)
+- Tarih / Durum: 2026-11-26 / Önerildi (kullanıcı "kendi dilimiz olmasın, C olsun" dedi)
+- Seçenekler: (A) c4 tarzı tek geçişli sanal makine yorumlayıcısı · (B) chibicc tarzı AST + yerel kod üreten derleyici ·
+  (C) hazır derleyici taşımak (tcc, chibicc)
+- Karar: **B** — çıktı gerçek bir çalıştırılabilir dosya, çekirdek onu diğer programlar gibi halka 3'te yükler;
+  libc de C ile yazılıp aynı derleyiciyle derlenir. C, "başkasının kodu yok" kuralına aykırı.
+- Kaynak: chibicc README (aşamalar), c4 kaynağı (int 64 bit, sistem fonksiyonları yaklaşımı); kod alınmadı.
+- Kanıt: `tests/cc_test.c` 37/37 (ana makinede); OS içinde editörle yazılan program derlenip çalıştı.
+- Sonuçlar ve riskler: alt küme (struct, switch, unsigned, float yok); kendi çağrı düzenimiz (System V değil);
+  kod üretimi optimize edilmez.
+
+### K17 — OS'in dili İngilizce
+- Tarih / Durum: 2026-11-26 / Kabul (kullanıcının isteği)
+- Karar: kod, yorumlar, ekran mesajları, komutlar ve program adları İngilizce; proje belgeleri (`CLAUDE.md`,
+  `Sistem_Yapısı.md`, `Os_docs`) Türkçe. Türkçe Q klavye düzeni ve UTF-8 desteği özellik olarak kaldı.
 
 ## 4. Aşama notu şablonu (`docs/asamalar/NN-ad.md`)
 Her aşama sonunda Claude (kullanıcı onayladıktan sonra) **1-2 sayfalık** bir not yazar. Tez bölümünün iskeleti olarak tasarlandı. Dosya adı `docs/asamalar/05-gdt-idt.md` gibi. Dil: Türkçe, açık, süssüz.

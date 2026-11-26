@@ -1,14 +1,14 @@
 /*
- * pmm.c — Bitmap ile fiziksel sayfa ayırıcı.
+ * pmm.c — Physical page allocator using a bitmap.
  *
- * Her 4 KiB sayfa için bir bit: 1 = kullanımda, 0 = boş. 256 MiB RAM için 8 KiB bitmap
- * yeter. Bitmap, kernel imajının hemen arkasına konur.
- * Kurulum sırası önemli, çünkü BIOS'un listesi sırasız ve çakışık olabilir:
- *   1) her şey "kullanımda"
- *   2) kullanılabilir bölgeler boşaltılır (sayfa sınırına İÇE yuvarlanarak)
- *   3) diğer bölgeler yeniden kullanımda yapılır (DIŞA yuvarlanarak): ayrılmış olan kazanır
- *   4) alt 1 MiB (BIOS alanları, boot_info, bootloader tabloları) ve kernel + bitmap ayrılır
- * Kaynak: OSDev "Page Frame Allocation", "Detecting Memory (x86)".
+ * One bit for every 4 KiB page: 1 = in use, 0 = free. 8 KiB of bitmap covers 256 MiB of RAM.
+ * The bitmap is placed right after the kernel image.
+ * The set-up order matters, because the BIOS list may be unsorted and overlapping:
+ *   1) everything "in use"
+ *   2) usable regions are freed (rounded INWARDS to page boundaries)
+ *   3) other regions are marked in use again (rounded OUTWARDS): reserved always wins
+ *   4) the low 1 MiB (BIOS areas, boot_info, loader tables) and kernel + bitmap are reserved
+ * Sources: OSDev "Page Frame Allocation", "Detecting Memory (x86)".
  */
 #include "pmm.h"
 
@@ -18,15 +18,15 @@
 #include "panic.h"
 #include "string.h"
 
-#define LOW_MEMORY      0x100000    /* İlk 1 MiB'a hiç dokunma */
-#define E820_ATTR_VALID 1           /* ACPI 3.0: bit 0 temizse girdi yok sayılmalı */
+#define LOW_MEMORY      0x100000    /* Never hand out the first 1 MiB */
+#define E820_ATTR_VALID 1           /* ACPI 3.0: ignore the entry if bit 0 is clear */
 
 extern char __kernel_start[], __kernel_end[];   /* linker.ld */
 
 static uint8_t *bitmap;
-static uint64_t page_count;         /* Bitmap'in kapsadığı sayfa sayısı */
+static uint64_t page_count;         /* Pages covered by the bitmap */
 static uint64_t free_count;
-static uint64_t next_search;        /* Aramaya buradan başla: son ayrılanın arkası */
+static uint64_t next_search;        /* Start searching here: after the last allocation */
 
 static bool is_used(uint64_t page)
 {
@@ -41,7 +41,7 @@ static void set_used(uint64_t page, bool used)
     free_count += used ? -1 : 1;
 }
 
-/* [first, last) sayfa aralığını işaretle (bitmap dışında kalanlar yok sayılır). */
+/* Marks the pages [first, last) (pages beyond the bitmap are ignored). */
 static void mark(uint64_t first, uint64_t last, bool used)
 {
     for (uint64_t p = first; p < last && p < page_count; p++)
@@ -65,7 +65,7 @@ void pmm_init(const struct boot_info *bi)
             top = r->base + r->length;
     }
     page_count = page_down(top);
-    bitmap = (uint8_t *)__kernel_end;           /* Sayfa hizalı (linker.ld) */
+    bitmap = (uint8_t *)__kernel_end;           /* Page aligned (linker.ld) */
     uint64_t bitmap_bytes = (page_count + 7) / 8;
     memset(bitmap, 0xFF, bitmap_bytes);
     free_count = 0;
@@ -94,13 +94,13 @@ uint64_t pmm_alloc(void)
             set_used(page, true);
             next_search = page + 1;
             arch_irq_restore(irq);
-            void *addr = (void *)(page * PAGE_SIZE);    /* RAM birebir eşli */
+            void *addr = (void *)(page * PAGE_SIZE);    /* RAM is identity mapped */
             memset(addr, 0, PAGE_SIZE);
             return (uint64_t)addr;
         }
     }
     arch_irq_restore(irq);
-    return 0;               /* Sayfa 0 hiç verilmez (alt 1 MiB ayrılmış), bu yüzden 0 = hata */
+    return 0;               /* Page 0 is never handed out (low 1 MiB reserved), so 0 = failure */
 }
 
 void pmm_free(uint64_t addr)
@@ -108,7 +108,7 @@ void pmm_free(uint64_t addr)
     uint64_t page = addr / PAGE_SIZE;
     uint64_t irq = arch_irq_save();
     if (addr % PAGE_SIZE || page >= page_count || !is_used(page))
-        panic("pmm_free: gecersiz ya da cift serbest birakma 0x%lx", addr);
+        panic("pmm_free: invalid or double free of 0x%lx", addr);
     set_used(page, false);
     arch_irq_restore(irq);
 }

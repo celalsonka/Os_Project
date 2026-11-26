@@ -1,5 +1,6 @@
 /*
- * console.h — Kernel'in tek çıkış noktası: her karakter hem seri porta hem ekrana gider.
+ * console.h — The kernel's single output point: every character goes to both the serial
+ * port and the screen.
  */
 #ifndef CONSOLE_H
 #define CONSOLE_H

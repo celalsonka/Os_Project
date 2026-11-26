@@ -1,8 +1,8 @@
 /*
- * fb.h — Doğrusal framebuffer'a çizim.
+ * fb.h — Drawing on the linear framebuffer.
  *
- * Framebuffer: ekrandaki her pikselin bellekte bir karşılığı olan alan. Bir pikseli
- * değiştirmek için o adrese yazmak yeterli. Bootloader adresi ve biçimi boot_info'da verir.
+ * Framebuffer: memory in which every pixel of the screen has its own location; writing
+ * there changes the pixel. The loader passes its address and format in boot_info.
  */
 #ifndef FB_H
 #define FB_H
@@ -12,17 +12,17 @@
 
 #include "boot_info.h"
 
-/* Framebuffer kullanılabilir (var ve 32 bpp) ise true döndürür. */
+/* Returns true if the framebuffer is usable (present and 32 bpp). */
 bool fb_init(const struct framebuffer_info *info);
 const struct framebuffer_info *fb_info(void);
 
-/* 0xRRGGBB rengini framebuffer'ın piksel biçimine çevirir. */
+/* Converts a 0xRRGGBB colour into the framebuffer's pixel format. */
 uint32_t fb_color(uint32_t rgb);
 
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 
-/* 1 bit/piksel bir resmi (ör. font glifi) çizer: bit 1 = fg, 0 = bg.
- * Her satır stride bayt; satır içinde en soldaki piksel en yüksek bittir. */
+/* Draws a 1-bit-per-pixel image (e.g. a font glyph): bit 1 = fg, 0 = bg.
+ * Each row is stride bytes; the leftmost pixel of a row is the highest bit. */
 void fb_draw_bitmap(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     const uint8_t *bits, uint32_t stride, uint32_t fg, uint32_t bg);
 

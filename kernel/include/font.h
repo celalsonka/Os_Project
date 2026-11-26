@@ -1,9 +1,9 @@
 /*
- * font.h — Kernel'e gömülü PSF bitmap fontları ve aralarında geçiş.
+ * font.h — PSF bitmap fonts embedded in the kernel, and switching between them.
  *
- * PSF (PC Screen Font), Linux konsolunun font biçimidir: her karakter (glif) sabit
- * boyutlu bir bit resmidir; dosya sonundaki Unicode tablosu hangi glifin hangi
- * karakter(ler)i çizdiğini söyler.
+ * PSF (PC Screen Font) is the font format of the Linux console: every character (glyph) is
+ * a fixed-size bitmap; a Unicode table at the end of the file says which glyph draws which
+ * character(s).
  */
 #ifndef FONT_H
 #define FONT_H
@@ -14,26 +14,26 @@
 
 struct font {
     const char *name;
-    uint32_t width, height;     /* Glif boyutu (piksel) */
-    uint32_t stride;            /* Glif satırı başına bayt: (width + 7) / 8 */
-    uint32_t glyph_size;        /* Glif başına bayt */
+    uint32_t width, height;     /* Glyph size (pixels) */
+    uint32_t stride;            /* Bytes per glyph row: (width + 7) / 8 */
+    uint32_t glyph_size;        /* Bytes per glyph */
     uint32_t glyph_count;
-    const uint8_t *glyphs;      /* İlk glifin başı */
+    const uint8_t *glyphs;      /* Start of the first glyph */
 };
 
 #define DEFAULT_FONT "terminus16"
 
-/* Adı verilen gömülü fontu etkin yapar; bilinmiyor/bozuksa false döner. */
+/* Makes the named embedded font active; false if unknown or damaged. */
 bool font_select(const char *name);
 const struct font *font_current(void);
 
-/* i. gömülü fontun adı; i sınır dışındaysa NULL (listeleme için). */
+/* Name of embedded font i; NULL past the end (for listing). */
 const char *font_name(size_t i);
 
-/* Kod noktasının etkin fonttaki glifi. Fontta yoksa yedek glif (U+FFFD ya da '?'). */
+/* Glyph of a code point in the active font; a fallback glyph (U+FFFD or '?') if missing. */
 const uint8_t *font_glyph(uint32_t cp);
 
-/* Kod noktasının fontta kendi glifi var mı? (yedeğe düşmüyor mu) */
+/* Does the font have its own glyph for the code point (no fallback)? */
 bool font_has_glyph(uint32_t cp);
 
 #endif

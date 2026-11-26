@@ -1,13 +1,14 @@
 /*
- * process.c — Kullanıcı programları: yükleme, sistem çağrıları, hata yönetimi.
+ * process.c — User programs: loading, system calls, faults.
  *
- * Program, USER_SPACE_BASE adresine bağlanmış düz bir binary'dir (user/user.ld). Yerleşim:
- *   CODE_BASE        program imajı, ardından PROGRAM_BSS_MAX kadar sıfır bellek (.bss)
- *   ARG_ADDR         programa verilen argüman metni (yığının en üstü)
- *   ARG_ADDR - 8 ..  yığın, aşağı doğru büyür
- * Program çekirdekten yalnızca sistem çağrılarıyla hizmet ister. Çekirdek ona verilen her
- * adresi denetler (programın kendi sayfası mı?), çünkü programa güvenilmez.
- * Program bir işlemci hatası yaparsa (ör. çekirdek belleğine yazmak) yalnızca o sonlanır.
+ * An executable (include/exe.h) is a flat image linked at USER_SPACE_BASE with a 16-byte
+ * header that gives the total memory it needs. Layout of a program's address space:
+ *   CODE_BASE        header + code + data, then zeroed memory up to memory_size (.bss)
+ *   ARG_ADDR         the argument string given to the program (top of the stack area)
+ *   below ARG_ADDR   the stack, growing down
+ * A program asks the kernel for services only through system calls. The kernel checks every
+ * address it is given (is it the program's own page?), because programs are not trusted.
+ * If a program causes a CPU fault (e.g. writes to kernel memory) only that program ends.
  */
 #include "process.h"
 
@@ -15,6 +16,7 @@
 
 #include "arch.h"
 #include "console.h"
+#include "exe.h"
 #include "fs.h"
 #include "heap.h"
 #include "kprintf.h"
@@ -25,53 +27,54 @@
 #include "tty.h"
 
 #define CODE_BASE    USER_SPACE_BASE
-#define STACK_TOP    (USER_SPACE_BASE + 0x40000000)    /* Kodun 1 GiB üstü */
-#define STACK_PAGES  4
+#define STACK_TOP    (USER_SPACE_BASE + 0x40000000)     /* 1 GiB above the code */
+#define STACK_PAGES  16                                 /* 64 KiB */
 #define ARG_MAX      256
 #define ARG_ADDR     (STACK_TOP - ARG_MAX)
-#define NAME_MAX     48
-#define MAX_IMAGE    (1024 * 1024)
-#define MAX_IO       (64 * 1024)                        /* Tek çağrıda en çok aktarılan bayt */
-#define SCRIPT_EXT   ".tr"
-#define INTERPRETER  "yorumla"
+#define NAME_MAX     16                                 /* "8.3" names fit easily */
+#define MAX_IO       (64 * 1024)                        /* Most bytes moved by one call */
+#define C_EXTENSION  ".c"
+#define COMPILER     "cc"
 
 static void enter_program(void *arg)
 {
     (void)arg;
-    /* ARG_ADDR - 8: C çağrı kuralı, fonksiyona girişte RSP % 16 == 8 bekler */
-    arch_enter_user(CODE_BASE, ARG_ADDR - 8, ARG_ADDR);
+    /* ARG_ADDR - 8: the C calling convention expects RSP % 16 == 8 on function entry */
+    arch_enter_user(CODE_BASE + EXE_HEADER_SIZE, ARG_ADDR - 8, ARG_ADDR);
 }
 
-/* virt'ten itibaren size bayt için sayfa ayırıp eşler; data varsa içine kopyalar. */
-static bool map_user(uint64_t space, uint64_t virt, const uint8_t *data, size_t size)
+/* Maps size bytes of fresh pages at virt and copies data_size bytes of data into them. */
+static bool map_user(uint64_t space, uint64_t virt, const uint8_t *data, size_t data_size, size_t size)
 {
     for (size_t off = 0; off < size; off += PAGE_SIZE) {
-        uint64_t page = pmm_alloc();
+        uint64_t page = pmm_alloc();            /* Zeroed: this is what makes .bss zero */
         if (!page || !arch_map(space, virt + off, page, MAP_WRITE | MAP_EXEC | MAP_USER)) {
             if (page)
                 pmm_free(page);
             return false;
         }
-        if (data)       /* Sayfa fiziksel adresinden (birebir eşli) doldurulur */
-            memcpy((void *)page, data + off, size - off < PAGE_SIZE ? size - off : PAGE_SIZE);
+        if (off < data_size)                    /* Filled through its physical address (identity mapped) */
+            memcpy((void *)page, data + off, data_size - off < PAGE_SIZE ? data_size - off : PAGE_SIZE);
     }
     return true;
 }
 
-/* İmajı yeni bir adres alanına yerleştirir; 0 = bellek yok. */
+/* Puts the image into a new address space; returns 0 if it is not a valid executable. */
 static uint64_t build_space(const uint8_t *image, size_t size, const char *arg)
 {
+    const struct exe_header *h = (const struct exe_header *)image;
+    if (size < EXE_HEADER_SIZE || h->magic != EXE_MAGIC || h->memory_size < size ||
+        h->memory_size > EXE_MEMORY_MAX)
+        return 0;
     uint64_t space = arch_space_create();
     if (!space)
         return 0;
-    size_t image_pages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
     uint64_t phys;
     int flags;
-    if (map_user(space, CODE_BASE, image, size) &&
-        map_user(space, CODE_BASE + image_pages * PAGE_SIZE, NULL, PROGRAM_BSS_MAX + PAGE_SIZE) &&
-        map_user(space, STACK_TOP - STACK_PAGES * PAGE_SIZE, NULL, STACK_PAGES * PAGE_SIZE) &&
+    if (map_user(space, CODE_BASE, image, size, h->memory_size) &&
+        map_user(space, STACK_TOP - STACK_PAGES * PAGE_SIZE, NULL, 0, STACK_PAGES * PAGE_SIZE) &&
         arch_translate(space, ARG_ADDR, &phys, &flags)) {
-        ksnprintf((char *)phys, ARG_MAX, "%s", arg);    /* Argüman tek sayfaya sığar */
+        ksnprintf((char *)phys, ARG_MAX, "%s", arg);    /* The argument fits in one page */
         return space;
     }
     arch_space_destroy(space);
@@ -86,12 +89,14 @@ static bool has_extension(const char *name, const char *ext)
 
 int process_spawn(const char *name, const char *arg, bool attach)
 {
-    if (has_extension(name, SCRIPT_EXT)) {      /* Betik: yorumlayıcı onu argüman olarak alır */
-        arg = name;
-        name = INTERPRETER;
+    char compile_arg[ARG_MAX];
+    if (has_extension(name, C_EXTENSION)) {     /* "hello.c": compile it and run the result */
+        ksnprintf(compile_arg, sizeof(compile_arg), "-r %s", name);
+        arg = compile_arg;
+        name = COMPILER;
     }
     long size = fs_size(name);
-    if (size <= 0 || size > MAX_IMAGE)
+    if (size <= 0 || size > EXE_MEMORY_MAX)
         return -1;
     uint8_t *image = kmalloc((size_t)size);
     uint64_t space = 0;
@@ -112,7 +117,7 @@ bool process_wait(int id, int *exit_code)
 {
     int self = task_current()->id;
     bool foreground = tty_foreground() == self;
-    if (foreground)
+    if (foreground)                             /* While we wait, the keyboard belongs to the child */
         tty_set_foreground(id);
     bool ok = task_wait(id, exit_code);
     if (foreground)
@@ -120,7 +125,7 @@ bool process_wait(int id, int *exit_code)
     return ok;
 }
 
-/* [addr, addr+len) tamamen programın kendi sayfalarında mı? */
+/* Is [addr, addr+len) entirely inside the program's own pages? */
 static bool user_buffer_ok(uint64_t addr, uint64_t len)
 {
     if (len > MAX_IO || addr < USER_SPACE_BASE || addr + len > USER_SPACE_END)
@@ -134,7 +139,7 @@ static bool user_buffer_ok(uint64_t addr, uint64_t len)
     return true;
 }
 
-/* Programın verdiği metni (en çok size-1 bayt) çekirdek tamponuna kopyalar. */
+/* Copies a string given by the program (at most size-1 bytes) into a kernel buffer. */
 static bool copy_user_string(char *dst, uint64_t src, size_t size)
 {
     for (size_t i = 0; i < size; i++) {
@@ -144,7 +149,7 @@ static bool copy_user_string(char *dst, uint64_t src, size_t size)
         if (dst[i] == '\0')
             return true;
     }
-    return false;                       /* Sonlandırıcı yok: çok uzun */
+    return false;                               /* No terminator: too long */
 }
 
 static uint64_t sys_spawn(uint64_t name_ptr, uint64_t arg_ptr)
@@ -171,8 +176,9 @@ static uint64_t sys_file(uint64_t num, uint64_t name_ptr, uint64_t buf, uint64_t
     return n < 0 ? SYS_ERROR : (uint64_t)n;
 }
 
-/* Kesme kapısından gelindiği için kesmeler kapalı: her çağrı, bloklanana kadar bölünmeden
- * çalışır. Programın adres alanı etkin olduğundan denetlenmiş adreslere doğrudan erişilir. */
+/* Entered through an interrupt gate, so interrupts are off: each call runs without being
+ * preempted until it blocks. The program's address space is active, so checked user
+ * addresses can be accessed directly. */
 uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
 {
     switch (num) {
@@ -213,6 +219,6 @@ uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
 void kernel_user_fault(void)
 {
     struct task *self = task_current();
-    kprintf("[%s] gorev %d sonlandirildi.\n", self->name, self->id);
+    kprintf("[%s] task %d terminated.\n", self->name, self->id);
     task_exit(EXIT_KILLED);
 }

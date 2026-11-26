@@ -1,5 +1,5 @@
 /*
- * task.h — Görevler (çekirdek iş parçacıkları ve kullanıcı programları) ve zamanlayıcı.
+ * task.h — Tasks (kernel threads and user programs) and the scheduler.
  */
 #ifndef TASK_H
 #define TASK_H
@@ -8,35 +8,35 @@
 #include <stdint.h>
 
 enum task_state {
-    TASK_READY,         /* Çalışıyor ya da sırasını bekliyor */
-    TASK_SLEEPING,      /* wake_tick'e kadar uyuyor */
-    TASK_BLOCKED,       /* Bir olayı bekliyor (channel); task_wake uyandırır */
-    TASK_ZOMBIE,        /* Bitti; çıkış kodunu ebeveyni task_wait ile alana kadar bekler */
-    TASK_DEAD,          /* Bitti; kaynakları bir sonraki görev değişiminde serbest bırakılır */
+    TASK_READY,         /* Running or waiting for its turn */
+    TASK_SLEEPING,      /* Sleeping until wake_tick */
+    TASK_BLOCKED,       /* Waiting for an event (channel); task_wake wakes it */
+    TASK_ZOMBIE,        /* Finished; keeps its exit code until the parent calls task_wait */
+    TASK_DEAD,          /* Finished; its resources are freed at the next task switch */
 };
 
-#define EXIT_KILLED 255             /* Durdurulan ya da hata yapan programın çıkış kodu */
+#define EXIT_KILLED 255             /* Exit code of a program that was stopped or faulted */
 
 struct task {
     int id;
     char name[16];
     enum task_state state;
-    uint64_t sp;                /* Görev çalışmıyorken kaydedilmiş çekirdek yığın işaretçisi */
-    void *stack;                /* Çekirdek yığını (heap); açılış görevinde NULL */
-    uint64_t space;             /* Adres alanı; 0 = çekirdek görevi */
+    uint64_t sp;                /* Saved kernel stack pointer while the task is not running */
+    void *stack;                /* Kernel stack (heap); NULL for the boot task */
+    uint64_t space;             /* Address space; 0 = kernel task */
     uint64_t wake_tick;
-    const void *channel;        /* TASK_BLOCKED iken beklenen olay */
-    struct task *parent;        /* Çıkış kodunu bekleyecek görev; NULL = kimse beklemez */
+    const void *channel;        /* The event waited for while TASK_BLOCKED */
+    struct task *parent;        /* Who will collect the exit code; NULL = nobody */
     int exit_code;
     void (*entry)(void *arg);
     void *arg;
-    struct task *next;          /* Dairesel liste */
+    struct task *next;          /* Circular list */
 };
 
-/* Çalışmakta olan kodu "kabuk" görevi (id 0) yapar, boşta görevini oluşturur. */
+/* Turns the running code into the "shell" task (id 0) and creates the idle task. */
 void task_init(void);
 
-/* Yeni görev oluşturur ve sıraya koyar; bellek yoksa NULL. */
+/* Creates a task and makes it ready to run; NULL if out of memory. */
 struct task *task_create(const char *name, void (*entry)(void *arg), void *arg, uint64_t space,
                          struct task *parent);
 
@@ -44,17 +44,18 @@ void task_yield(void);
 void task_sleep(uint64_t ms);
 _Noreturn void task_exit(int code);
 
-/* Bekleme kanalları (xv6 "sleep/wakeup"): kanal, beklenen olayı simgeleyen herhangi bir adres.
- * task_block kesmeler KAPALIYKEN çağrılır; böylece koşul denetimi ile uyuma arasında
- * uyandırma kaybolmaz. Uyanınca koşul yeniden denetlenmelidir (while döngüsü). */
+/* Wait channels (xv6 "sleep/wakeup"): a channel is any address that stands for an event.
+ * task_block must be called with interrupts DISABLED, so that no wake-up can slip in
+ * between checking the condition and going to sleep. After waking up, check the condition
+ * again (while loop). */
 void task_block(const void *channel);
 void task_wake(const void *channel);
 
-/* id'li çocuk görev bitene kadar bekler; çıkış kodunu verir. Çocuk değilse false. */
+/* Waits until child task id ends and returns its exit code; false if it is not our child. */
 bool task_wait(int id, int *exit_code);
 
 struct task *task_current(void);
-bool task_kill(int id);         /* Yalnızca kullanıcı programları; başarısızsa false */
+bool task_kill(int id);         /* User programs only; false if not possible */
 void task_print_all(void);
 
 uint64_t uptime_ms(void);

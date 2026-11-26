@@ -1,10 +1,11 @@
 /*
- * shell.c — Basit komut satırı (çekirdeğin ilk görevi "kabuk" olarak çalışır).
+ * shell.c — The command line (runs as the kernel's first task, "shell").
  *
- * Döngü: istem yaz -> bir satır oku (tty) -> ilk sözcüğü komut, kalanını argüman say ->
- * yerleşik komutsa çalıştır, değilse aynı adlı programı başlat (Unix kabukları gibi).
- * Program ön planda çalışırken klavye ona geçer; Ctrl+C onu durdurur. Sonuna "&" konan
- * program arka planda çalışır ve komut satırı hemen geri döner.
+ * Loop: print a prompt -> read a line (tty) -> the first word is the command, the rest its
+ * argument -> run it if it is built in, otherwise start the program of that name (like a
+ * Unix shell). While a program runs in the foreground it owns the keyboard and Ctrl+C stops
+ * it; a program followed by "&" runs in the background and the prompt returns at once.
+ * A name ending in ".c" is compiled and run by the OS's C compiler (see process.c).
  */
 #include "shell.h"
 
@@ -26,7 +27,7 @@
 
 static const struct boot_info *boot_info;
 
-/* Ondalık sayıyı okur; sayı değilse -1. */
+/* Parses a decimal number; -1 if the text is not one. */
 static int parse_number(const char *s)
 {
     int n = 0;
@@ -40,10 +41,26 @@ static int parse_number(const char *s)
     return n;
 }
 
-static void cmd_help(const char *arg);
-static void cmd_clear(const char *arg) { (void)arg; fbcon_clear(); }
-/* Metni yazar; "yaz metin > dosya" metni dosyaya kaydeder. */
-static void cmd_echo(const char *arg)
+/* Splits "first rest..." at the first space: returns rest, first is terminated. */
+static char *split_word(char *line)
+{
+    char *rest = line;
+    while (*rest && *rest != ' ')
+        rest++;
+    if (*rest)
+        *rest++ = '\0';
+    while (*rest == ' ')
+        rest++;
+    return rest;
+}
+
+static void cmd_help(char *arg);
+static void cmd_clear(char *arg) { (void)arg; fbcon_clear(); }
+static void cmd_ps(char *arg) { (void)arg; task_print_all(); }
+static void cmd_ls(char *arg) { (void)arg; fs_list(); }
+
+/* Prints the text; "echo text > file" writes it to a file instead. */
+static void cmd_echo(char *arg)
 {
     char text[LINE_MAX];
     const char *redirect = NULL;
@@ -59,62 +76,55 @@ static void cmd_echo(const char *arg)
     text[len++] = '\n';
     const char *error = fs_write(redirect + 3, text, len);
     if (error)
-        kprintf("Yazılamadı: %s\n", error);
+        kprintf("echo: %s\n", error);
 }
-static void cmd_tasks(const char *arg) { (void)arg; task_print_all(); }
 
-static void cmd_memory(const char *arg)
+static void cmd_mem(char *arg)
 {
     (void)arg;
     memmap_print(boot_info);
-    kprintf("Boş fiziksel bellek: %lu KiB, heap'te boş: %zu KiB\n",
+    kprintf("Free physical memory: %lu KiB, free heap: %zu KiB\n",
             pmm_free_pages() * PAGE_SIZE / 1024, heap_free_bytes() / 1024);
 }
 
-static void cmd_screen(const char *arg)
+static void cmd_screen(char *arg)
 {
     (void)arg;
     const struct framebuffer_info *fb = fb_info();
     const struct font *f = font_current();
-    kprintf("Ekran: %ux%u, %u bit/piksel, satır %u bayt, adres 0x%lx\n",
+    kprintf("Screen: %ux%u, %u bits/pixel, %u bytes/line, address 0x%lx\n",
             fb->width, fb->height, fb->bpp, fb->pitch, fb->base);
-    kprintf("Font : %s (%ux%u piksel), konsol %ux%u karakter\n",
+    kprintf("Font  : %s (%ux%u pixels), console %ux%u characters\n",
             f->name, f->width, f->height, fbcon_cols(), fbcon_rows());
 }
 
-static void cmd_font(const char *arg)
+static void cmd_font(char *arg)
 {
     if (*arg == '\0') {
-        kprintf("Fontlar:");
+        kprintf("Fonts:");
         for (size_t i = 0; font_name(i); i++) {
             bool active = strcmp(font_name(i), font_current()->name) == 0;
             kprintf(" %s%s", font_name(i), active ? "*" : "");
         }
-        kprintf("\nKullanım: font <ad>\n");
+        kprintf("\nUsage: font <name>\n");
         return;
     }
     if (!font_select(arg)) {
-        kprintf("Bilinmeyen font: %s\n", arg);
+        kprintf("Unknown font: %s\n", arg);
         return;
     }
-    fbcon_init();                       /* Hücre boyutu değişti: ızgarayı yeniden kur */
-    cmd_screen("");
+    fbcon_init();                       /* The cell size changed: rebuild the grid */
+    cmd_screen(arg);
 }
 
-static void cmd_time(const char *arg)
+static void cmd_uptime(char *arg)
 {
     (void)arg;
     uint64_t ms = uptime_ms();
-    kprintf("Açılıştan beri %lu.%03lu saniye\n", ms / 1000, ms % 1000);
+    kprintf("Up for %lu.%03lu seconds\n", ms / 1000, ms % 1000);
 }
 
-static void cmd_files(const char *arg)
-{
-    (void)arg;
-    fs_list();
-}
-
-/* Dosyanın tamamını heap'e okur ('\0' ile sonlandırır); bulunamazsa NULL. */
+/* Reads a whole file into the heap ('\0' terminated); NULL if it cannot be read. */
 static char *load_file(const char *name, long *size)
 {
     *size = fs_size(name);
@@ -124,11 +134,11 @@ static char *load_file(const char *name, long *size)
         return data;
     }
     kfree(data);
-    kprintf("Dosya okunamadı: %s\n", name);
+    kprintf("Cannot read %s\n", name);
     return NULL;
 }
 
-static void cmd_read(const char *arg)
+static void cmd_cat(char *arg)
 {
     long size;
     char *text = load_file(arg, &size);
@@ -137,37 +147,30 @@ static void cmd_read(const char *arg)
     kfree(text);
 }
 
-static void cmd_delete(const char *arg)
+static void cmd_rm(char *arg)
 {
     const char *error = fs_delete(arg);
     if (error)
-        kprintf("Silinemedi: %s\n", error);
+        kprintf("rm: %s\n", error);
 }
 
-static void cmd_copy(const char *arg)
+static void cmd_cp(char *arg)
 {
-    char source[64];
-    const char *target = arg;
-    while (*target && *target != ' ')
-        target++;
-    size_t len = (size_t)(target - arg);
-    while (*target == ' ')
-        target++;
-    if (len == 0 || len >= sizeof(source) || *target == '\0') {
-        kprintf("Kullanım: kopyala <kaynak> <hedef>\n");
+    char *target = split_word(arg);
+    if (!arg[0] || !target[0]) {
+        kprintf("Usage: cp <source> <target>\n");
         return;
     }
-    memcpy(source, arg, len);
-    source[len] = '\0';
     long size;
-    char *data = load_file(source, &size);
+    char *data = load_file(arg, &size);
     const char *error = data ? fs_write(target, data, (size_t)size) : NULL;
     if (error)
-        kprintf("Kopyalanamadı: %s\n", error);
+        kprintf("cp: %s\n", error);
     kfree(data);
 }
 
-/* "ad [argüman] [&]": programı ön planda çalıştırıp bekler ya da arka planda başlatır. */
+/* "name [argument] [&]": runs a program in the foreground and waits, or starts it in the
+ * background. */
 static void run_program(const char *name, char *arg)
 {
     size_t len = strlen(arg);
@@ -179,48 +182,42 @@ static void run_program(const char *name, char *arg)
     }
     int id = process_spawn(name, arg, !background);
     if (id < 0) {
-        kprintf("Bilinmeyen komut ya da program: %s ('yardim' yazın)\n", name);
+        kprintf("Unknown command or program: %s (type 'help')\n", name);
         return;
     }
     if (background) {
-        kprintf("[%d] %s arka planda\n", id, name);
+        kprintf("[%d] %s running in the background\n", id, name);
         return;
     }
     int code;
     if (process_wait(id, &code) && code != 0)
-        kprintf("[%s] çıkış kodu %d\n", name, code);
+        kprintf("[%s] exit code %d\n", name, code);
 }
 
-static void cmd_run(const char *arg)
+static void cmd_run(char *arg)
 {
-    char line[LINE_MAX];
-    ksnprintf(line, sizeof(line), "%s", arg);
-    char *rest = line;
-    while (*rest && *rest != ' ')
-        rest++;
-    if (*rest)
-        *rest++ = '\0';
-    if (line[0])
-        run_program(line, rest);
+    char *rest = split_word(arg);
+    if (arg[0])
+        run_program(arg, rest);
     else
-        kprintf("Kullanım: calistir <program> [argüman] [&]\n");
+        kprintf("Usage: run <program> [argument] [&]\n");
 }
 
-static void cmd_kill(const char *arg)
+static void cmd_kill(char *arg)
 {
     int id = parse_number(arg);
     if (id >= 0 && task_kill(id))
-        kprintf("Görev %d durduruldu\n", id);
+        kprintf("Task %d stopped\n", id);
     else
-        kprintf("Durdurulamadı: '%s' (yalnızca kullanıcı programları)\n", arg);
+        kprintf("Cannot stop '%s' (only user programs can be stopped)\n", arg);
 }
 
-/* İstisna işleyicisini göstermek için çekirdekte kasıtlı sıfıra bölme: sistem durur. */
-static void cmd_exception(const char *arg)
+/* Divides by zero in the kernel on purpose to show the exception handler: the system halts. */
+static void cmd_divzero(char *arg)
 {
     (void)arg;
-    /* İkisi de volatile: gcc "1 / x" gibi bölmeleri karşılaştırmaya çevirebiliyor;
-     * böylece gerçek bir bölme komutu (idiv) çalışır. */
+    /* Both volatile: gcc may turn a division like "1 / x" into comparisons; this way a real
+     * division instruction (idiv) runs. */
     volatile int dividend = 100, zero = 0;
     kprintf("%d\n", dividend / zero);
 }
@@ -228,62 +225,55 @@ static void cmd_exception(const char *arg)
 static const struct command {
     const char *name;
     const char *help;
-    void (*run)(const char *arg);
+    void (*run)(char *arg);
 } commands[] = {
-    { "yardim",   "komutları listele",                       cmd_help },
-    { "temizle",  "ekranı temizle",                          cmd_clear },
-    { "yaz",      "yaz <metin>: metni geri yaz",             cmd_echo },
-    { "bellek",   "bellek haritası, boş bellek",             cmd_memory },
-    { "ekran",    "ekran ve font bilgisi",                   cmd_screen },
-    { "font",     "font [ad]: fontları listele/değiştir",    cmd_font },
-    { "zaman",    "açılıştan beri geçen süre",               cmd_time },
-    { "dosyalar", "diskteki dosyalar",                       cmd_files },
-    { "oku",      "oku <dosya>: dosyayı yazdır",             cmd_read },
-    { "sil",      "sil <dosya>: kullanıcı dosyasını sil",    cmd_delete },
-    { "kopyala",  "kopyala <kaynak> <hedef>",                cmd_copy },
-    { "calistir", "calistir <program> [argüman] [&]",        cmd_run },
-    { "gorevler", "çalışan görevler",                        cmd_tasks },
-    { "durdur",   "durdur <no>: programı durdur",            cmd_kill },
-    { "istisna",  "çekirdekte sıfıra böl (sistem durur)",    cmd_exception },
+    { "help",    "list the commands",                      cmd_help },
+    { "clear",   "clear the screen",                       cmd_clear },
+    { "echo",    "echo <text> [> file]: print or save text", cmd_echo },
+    { "mem",     "memory map and free memory",             cmd_mem },
+    { "screen",  "screen and font information",            cmd_screen },
+    { "font",    "font [name]: list or change fonts",      cmd_font },
+    { "uptime",  "time since boot",                        cmd_uptime },
+    { "ls",      "list the files",                         cmd_ls },
+    { "cat",     "cat <file>: print a file",               cmd_cat },
+    { "rm",      "rm <file>: delete a user file",          cmd_rm },
+    { "cp",      "cp <source> <target>: copy a file",      cmd_cp },
+    { "run",     "run <program> [argument] [&]",           cmd_run },
+    { "ps",      "list the tasks",                         cmd_ps },
+    { "kill",    "kill <id>: stop a program",              cmd_kill },
+    { "divzero", "divide by zero in the kernel (halts)",   cmd_divzero },
 };
 #define COMMAND_COUNT (sizeof(commands) / sizeof(commands[0]))
 
-static void cmd_help(const char *arg)
+static void cmd_help(char *arg)
 {
     (void)arg;
     for (size_t i = 0; i < COMMAND_COUNT; i++)
-        kprintf("  %-9s %s\n", commands[i].name, commands[i].help);
+        kprintf("  %-8s %s\n", commands[i].name, commands[i].help);
+    kprintf("Other words are program names, e.g. hello, edit test.c, test.c (compile + run).\n");
 }
 
-/* Satırı ilk boşlukta komut ve argümana böler, komutu çalıştırır. */
 static void execute(char *line)
 {
     while (*line == ' ')
         line++;
     if (*line == '\0')
         return;
-    char *arg = line;
-    while (*arg && *arg != ' ')
-        arg++;
-    if (*arg)
-        *arg++ = '\0';
-    while (*arg == ' ')
-        arg++;
-
+    char *arg = split_word(line);
     for (size_t i = 0; i < COMMAND_COUNT; i++) {
         if (strcmp(commands[i].name, line) == 0) {
             commands[i].run(arg);
             return;
         }
     }
-    run_program(line, arg);             /* Yerleşik değil: aynı adlı program */
+    run_program(line, arg);             /* Not built in: a program of that name */
 }
 
 void shell_run(const struct boot_info *bi)
 {
     boot_info = bi;
     char line[LINE_MAX];
-    kprintf("Komutlar için 'yardim' yazın; programlar adlarıyla çalışır (ör. merhaba, topla.tr).\n");
+    kprintf("Type 'help' for the commands; programs run by name (e.g. hello, welcome.c).\n");
     for (;;) {
         fbcon_set_color(COLOR_LIGHT_GREEN, COLOR_BLACK);
         kprintf("> ");

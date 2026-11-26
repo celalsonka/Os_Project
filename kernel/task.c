@@ -1,18 +1,18 @@
 /*
- * task.c — Görevler ve zamanlayıcı (round-robin, kesintili).
+ * task.c — Tasks and the scheduler (round robin, preemptive).
  *
- * Her görevin kendi çekirdek yığını vardır. Görev değiştirmek = şu anki görevin yazmaçlarını
- * kendi yığınına kaydedip diğerininkine geçmek (arch_context_switch). Görevler dairesel
- * bir listededir; zamanlayıcı sıradaki hazır görevi seçer (round-robin). Hazır görev yoksa
- * "bosta" görevi çalışır ve işlemciyi bir kesmeye kadar uyutur.
- * Kesintili (preemptive): her TIME_SLICE tikte zamanlayıcı kesmesi görevi zorla değiştirir.
- * Bekleme: bir olayı bekleyen görev BLOCKED olur ve işlemciyi bırakır; olayı üreten taraf
- * (ör. klavye kesmesi) task_wake ile uyandırır.
- * Görev yaşam döngüsü (Unix'in sade hali): biten görev, ebeveyni varsa çıkış kodunu
- * task_wait ile alana kadar ZOMBIE kalır; ebeveyni yoksa hemen DEAD olur ve toplanır.
- * Tek işlemcide eşzamanlılık kesmelerden gelir; ortak veriye dokunurken kesmeleri
- * kapatmak (arch_irq_save) yeterli kilittir.
- * Kaynak: xv6 kitabı, Bölüm 7 "Scheduling" (sleep/wakeup, wait/exit); OSDev "Context Switching".
+ * Every task has its own kernel stack. Switching tasks = saving the current task's registers
+ * on its own stack and continuing on the other task's stack (arch_context_switch). Tasks form
+ * a circular list; the scheduler picks the next ready one (round robin). When none is ready
+ * the "idle" task runs and puts the CPU to sleep until an interrupt.
+ * Preemptive: every TIME_SLICE ticks the timer interrupt forces a switch.
+ * Waiting: a task waiting for an event becomes BLOCKED and gives up the CPU; whoever produces
+ * the event (e.g. the keyboard interrupt) wakes it with task_wake.
+ * Life cycle (a simplified Unix): a finished task with a parent stays a ZOMBIE until the
+ * parent collects its exit code with task_wait; without a parent it becomes DEAD at once.
+ * On one CPU concurrency comes from interrupts; disabling them (arch_irq_save) while
+ * touching shared data is a sufficient lock.
+ * Sources: xv6 book, chapter 7 "Scheduling" (sleep/wakeup, wait/exit); OSDev "Context Switching".
  */
 #include "task.h"
 
@@ -22,10 +22,11 @@
 #include "panic.h"
 
 #define STACK_SIZE  (16 * 1024)
-#define TIME_SLICE  5               /* tik = 50 ms */
+#define TIME_SLICE  5               /* ticks = 50 ms */
 
-/* Açılıştan beri çalışan kod (kernel_main -> komut satırı) ilk görevdir; yığını entry.asm'de. */
-static struct task boot_task = { .id = 0, .name = "kabuk", .state = TASK_READY };
+/* The code running since boot (kernel_main -> command line) is the first task; its stack
+ * is the one in entry.asm. */
+static struct task boot_task = { .id = 0, .name = "shell", .state = TASK_READY };
 static struct task *current = &boot_task;
 static struct task *idle;
 static volatile uint64_t ticks;
@@ -36,7 +37,8 @@ struct task *task_current(void)
     return current;
 }
 
-/* Hazır görev yokken çalışır: kesmeye kadar uyu, sonra uyanan görev varsa hemen ona geç. */
+/* Runs when nothing else is ready: sleep until an interrupt, then switch at once to any
+ * task it woke up. */
 static void idle_loop(void *arg)
 {
     (void)arg;
@@ -49,12 +51,12 @@ static void idle_loop(void *arg)
 void task_init(void)
 {
     boot_task.next = &boot_task;
-    idle = task_create("bosta", idle_loop, NULL, 0, NULL);
+    idle = task_create("idle", idle_loop, NULL, 0, NULL);
     kassert(idle);
 }
 
-/* Yeni görevin ilk çalıştığı yer: arch_context_switch'in "ret"i buraya düşer.
- * Görev değişimi hep kesmeler kapalıyken olur; yeni görev onları açar. */
+/* Where a new task starts: the "ret" of its first arch_context_switch lands here.
+ * Task switches always happen with interrupts disabled; the new task enables them. */
 static void task_start(void)
 {
     arch_enable_interrupts();
@@ -93,8 +95,8 @@ static void free_task(struct task *t)
     kfree(t);
 }
 
-/* DEAD görevleri listeden çıkarıp serbest bırak. Çalışan görev kendi yığınını
- * serbest bırakamaz; bu yüzden ölüler bir sonraki görev değişiminde toplanır. */
+/* Unlinks and frees DEAD tasks. A running task cannot free the stack it runs on, so the
+ * dead are collected at the next task switch. */
 static void reap(void)
 {
     struct task *prev = current;
@@ -108,7 +110,7 @@ static void reap(void)
     }
 }
 
-/* Sıradaki hazır görevi (yoksa boşta görevini) seçip ona geçer. Kesmeler kapalıyken çağrılmalı. */
+/* Switches to the next ready task (or the idle task). Call with interrupts disabled. */
 static void schedule(void)
 {
     reap();
@@ -127,7 +129,7 @@ static void schedule(void)
     struct task *prev = current;
     current = next;
     arch_space_switch(next->space);
-    if (next->stack)                        /* Kullanıcı modundan gelen kesmeler bu yığına */
+    if (next->stack)                        /* Interrupts from user mode will use this stack */
         arch_set_kernel_stack((uint64_t)next->stack + STACK_SIZE);
     arch_context_switch(&prev->sp, next->sp);
 }
@@ -180,8 +182,8 @@ void task_wake(const void *channel)
     arch_irq_restore(irq);
 }
 
-/* Görevi bitirir: çocukları sahipsiz kalır (zombi olanlar hemen toplanır); ebeveyni varsa
- * zombi olup ebeveyni uyandırır. Kesmeler kapalıyken çağrılır. */
+/* Ends a task: its children lose their parent (zombie children are collected at once); if
+ * it has a parent it becomes a zombie and wakes the parent. Call with interrupts disabled. */
 static void finish(struct task *t, int code)
 {
     t->exit_code = code & 0xFF;
@@ -194,7 +196,7 @@ static void finish(struct task *t, int code)
     }
     t->state = t->parent ? TASK_ZOMBIE : TASK_DEAD;
     if (t->parent)
-        task_wake(t);                       /* Ebeveyn, çocuğun kendisini kanal olarak bekler */
+        task_wake(t);                       /* The parent waits on the child itself */
 }
 
 void task_exit(int code)
@@ -203,7 +205,7 @@ void task_exit(int code)
     kassert(current != &boot_task && current != idle);
     finish(current, code);
     schedule();
-    panic("biten gorev yeniden calisti");
+    panic("a finished task ran again");
 }
 
 static struct task *find(int id)
@@ -223,7 +225,7 @@ bool task_wait(int id, int *exit_code)
     struct task *t = find(id);
     bool ok = t && t->parent == current;
     if (ok) {
-        while (t->state != TASK_ZOMBIE)     /* Zombi olana kadar t serbest bırakılmaz */
+        while (t->state != TASK_ZOMBIE)     /* t is not freed before it is a zombie */
             task_block(t);
         *exit_code = t->exit_code;
         t->state = TASK_DEAD;
@@ -232,8 +234,8 @@ bool task_wait(int id, int *exit_code)
     return ok;
 }
 
-/* Kullanıcı programını durdurur. Kesme içinden (Ctrl+C) çalışan görevin kendisi
- * durdurulursa buradan hiç dönülmez: zamanlayıcı başka göreve geçer. */
+/* Stops a user program. If called from an interrupt (Ctrl+C) for the running task itself,
+ * this never returns: the scheduler switches to another task. */
 bool task_kill(int id)
 {
     uint64_t irq = arch_irq_save();
@@ -251,13 +253,13 @@ bool task_kill(int id)
 
 void task_print_all(void)
 {
-    static const char *const state_names[] = { "hazir", "uyuyor", "bekliyor", "zombi", "bitti" };
+    static const char *const state_names[] = { "ready", "sleeping", "blocked", "zombie", "dead" };
     uint64_t irq = arch_irq_save();
-    kprintf("  %-4s %-9s %s\n", "No", "Durum", "Ad");
+    kprintf("  %-4s %-9s %s\n", "ID", "State", "Name");
     struct task *t = &boot_task;
     do {
         kprintf("  %-4d %-9s %s%s\n", t->id, state_names[t->state], t->name,
-                t->space ? "" : " (cekirdek)");
+                t->space ? "" : " (kernel)");
         t = t->next;
     } while (t != &boot_task);
     arch_irq_restore(irq);

@@ -1,10 +1,10 @@
 /*
- * linker.ld — Kernel'in bellek yerleşimi.
+ * linker.ld — Memory layout of the kernel.
  *
- * Kernel 1 MiB'a (0x100000) bağlanır; bootloader düz binary'yi oraya kopyalayıp
- * ilk bayta atlar. Bu yüzden giriş kodu (.text.entry) en başta durur.
- * Bölümler 4 KiB sınırında başlar: sayfa tablolarında her birine ayrı izin verilir
- * (kod: oku+çalıştır, salt okunur veri: oku, veri: oku+yaz). Bkz. arch/x86_64/paging.c
+ * The kernel is linked at 1 MiB (0x100000); the loader copies the flat binary there and
+ * jumps to its first byte, so the entry code (.text.entry) comes first.
+ * Sections start on 4 KiB boundaries so that the page tables can give each its own
+ * permissions (code: read+execute, read-only data: read, data: read+write); see paging.c.
  */
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(_start)
@@ -25,7 +25,8 @@ SECTIONS
 
     .data   : { *(.data .data.*) }
 
-    /* Dosyada yer kaplamaz; entry.asm 8'er bayt sıfırlar, bu yüzden iki uç 8'e hizalı. */
+    /* Takes no space in the file; entry.asm clears it 8 bytes at a time, so both ends
+     * are 8-byte aligned. */
     .bss : {
         . = ALIGN(8);
         __bss_start = .;
@@ -37,6 +38,6 @@ SECTIONS
     . = ALIGN(4K);
     __kernel_end = .;
 
-    /* Kernel'e gerekmeyen bölümler (.debug_* GDB için dosyada kalır) */
+    /* Sections the kernel does not need (.debug_* stay in the file for GDB) */
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }
 }

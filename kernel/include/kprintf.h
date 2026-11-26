@@ -1,10 +1,10 @@
 /*
- * kprintf.h — Kernel'in printf'i.
+ * kprintf.h — The kernel's printf.
  *
- * Desteklenen biçim: %[-0][genişlik][l|ll|z](d i u x X c s p %)
- *   -  sola yasla     0  sayıyı sıfırla doldur     %p = "0x" + 16 onaltılık basamak
- * Genişlik %s'te bayt değil karakter (kod noktası) sayar; Türkçe metinler de hizalanır.
- * format(printf) özniteliği sayesinde gcc argüman tiplerini derleme anında denetler.
+ * Supported format: %[-0][width][l|ll|z](d i u x X c s p %)
+ *   -  left-align     0  pad numbers with zeros     %p = "0x" + 16 hex digits
+ * For %s the width counts characters (code points), not bytes, so UTF-8 text aligns too.
+ * Thanks to the format(printf) attribute gcc checks the argument types at compile time.
  */
 #ifndef KPRINTF_H
 #define KPRINTF_H
@@ -12,11 +12,11 @@
 #include <stdarg.h>
 #include <stddef.h>
 
-/* Konsola (seri port + ekran) yazar; yazılan karakter sayısını döndürür. */
+/* Writes to the console (serial port + screen); returns the number of characters. */
 int kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int kvprintf(const char *fmt, va_list ap) __attribute__((format(printf, 1, 0)));
 
-/* buf'a en çok size-1 karakter yazar ve sonlandırır; tam uzunluğu döndürür. */
+/* Writes at most size-1 characters to buf and terminates it; returns the full length. */
 int ksnprintf(char *buf, size_t size, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 

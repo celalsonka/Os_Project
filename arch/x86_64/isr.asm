@@ -1,19 +1,19 @@
-; isr.asm — Kesme giriş noktaları (Interrupt Service Routine saplamaları).
+; isr.asm — Interrupt entry points (Interrupt Service Routine stubs).
 ;
-; Bir kesme ya da istisna gelince CPU yığına SS, RSP, RFLAGS, CS, RIP koyar (bazı
-; istisnalarda ek olarak bir hata kodu) ve IDT'deki adrese atlar. 256 vektörün her biri
-; için küçük bir saplama yığını aynı biçime getirir (hata kodu yoksa sahte 0, sonra vektör
-; numarası) ve tek bir ortak koda atlar. Ortak kod tüm genel yazmaçları kaydeder,
-; C'deki interrupt_dispatch(struct regs *)'i çağırır, yazmaçları geri yükleyip iretq yapar.
-; Yığın düzeni x86_64.h'deki struct regs ile birebir aynıdır.
-; Kaynak: Intel SDM Cilt 3A, 6.12 ve 6.14; OSDev "Interrupt Service Routines".
+; When an interrupt or exception arrives, the CPU pushes SS, RSP, RFLAGS, CS, RIP (and an
+; error code for some exceptions) and jumps to the address in the IDT. One small stub per
+; vector (all 256) brings the stack into the same shape (a dummy 0 if there is no error
+; code, then the vector number) and jumps to common code, which saves all general registers,
+; calls interrupt_dispatch(struct regs *) in C, restores the registers and does iretq.
+; The stack layout matches struct regs in x86_64.h exactly.
+; Sources: Intel SDM vol. 3A, 6.12 and 6.14; OSDev "Interrupt Service Routines".
 
 bits 64
 section .text
 extern interrupt_dispatch
 
-; Hata kodu iten istisnalar: #DF(8) #TS(10) #NP(11) #SS(12) #GP(13) #PF(14) #AC(17)
-; #CP(21) #VC(29) #SX(30). Diğerleri için saplama sahte bir 0 iter.
+; Exceptions that push an error code: #DF(8) #TS(10) #NP(11) #SS(12) #GP(13) #PF(14) #AC(17)
+; #CP(21) #VC(29) #SX(30). For every other vector the stub pushes a dummy 0.
 %assign i 0
 %rep 256
 isr_%+i:
@@ -41,9 +41,9 @@ isr_common:
     push r13
     push r14
     push r15
-    mov rdi, rsp                ; struct regs * = yığının tepesi
-    cld                         ; C çağrı kuralı DF = 0 ister
-    call interrupt_dispatch     ; (çerçeve 176 bayt: RSP 16 bayt hizalı kalır)
+    mov rdi, rsp                ; struct regs * = top of the stack
+    cld                         ; The C calling convention requires DF = 0
+    call interrupt_dispatch     ; (the frame is 176 bytes: RSP stays 16-byte aligned)
     pop r15
     pop r14
     pop r13
@@ -59,10 +59,10 @@ isr_common:
     pop rcx
     pop rbx
     pop rax
-    add rsp, 16                 ; vektör + hata kodu
-    iretq                       ; RIP, CS, RFLAGS, RSP, SS geri: kesilen yere (gerekirse halka 3'e) dön
+    add rsp, 16                 ; vector + error code
+    iretq                       ; RIP, CS, RFLAGS, RSP, SS: back to the interrupted code (ring 3 too)
 
-; idt.c bu tablodan her vektörün saplama adresini alır.
+; idt.c takes the address of each vector's stub from this table.
 section .rodata
 global isr_table
 isr_table:

@@ -1,8 +1,8 @@
 /*
- * pmm.h — Fiziksel bellek yöneticisi (Physical Memory Manager).
+ * pmm.h — The physical memory manager.
  *
- * RAM'i 4 KiB'lık sayfa çerçevelerine böler ve hangisinin boş olduğunu tutar.
- * Sayfa tabloları, heap ve programlar belleği buradan alır.
+ * Divides RAM into 4 KiB page frames and keeps track of which ones are free.
+ * Page tables, the heap and programs get their memory from here.
  */
 #ifndef PMM_H
 #define PMM_H
@@ -13,7 +13,7 @@
 
 void pmm_init(const struct boot_info *bi);
 
-/* Sıfırlanmış bir sayfa ayırır, fiziksel adresini döndürür; bellek yoksa 0. */
+/* Allocates a zeroed page and returns its physical address; 0 if memory is full. */
 uint64_t pmm_alloc(void);
 void pmm_free(uint64_t addr);
 

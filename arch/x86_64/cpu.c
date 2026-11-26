@@ -1,10 +1,10 @@
 /*
- * cpu.c — İşlemci başlatma, kesme bayrağı ve görev yığını hazırlığı.
+ * cpu.c — CPU start-up, the interrupt flag, and preparing task stacks.
  */
 #include "arch.h"
 #include "x86_64.h"
 
-#define RFLAGS_IF (1 << 9)              /* Kesmeler açık bayrağı */
+#define RFLAGS_IF (1 << 9)              /* Interrupts-enabled flag */
 
 void arch_init(void)
 {
@@ -32,21 +32,21 @@ void arch_irq_restore(uint64_t state)
         __asm__ volatile("sti" : : : "memory");
 }
 
-/* "sti; hlt" birlikte: sti bir sonraki komut bitene kadar kesmeyi geciktirir, bu yüzden
- * kesme sti ile hlt arasına kaçıp uyandırma kaybolmaz. */
+/* "sti; hlt" together: sti delays interrupts until the next instruction has finished, so
+ * an interrupt cannot slip in between sti and hlt and be missed as a wake-up. */
 void arch_wait_for_interrupt(void)
 {
     __asm__ volatile("sti; hlt" : : : "memory");
 }
 
-/* Yeni görevin yığını, arch_context_switch'in ilk kez "geri yüklediği" bir çerçeveyle
- * hazırlanır: 6 sıfır yazmaç ve dönüş adresi olarak entry. En üstteki sahte dönüş adresi
- * entry'ye girerken yığını C çağrı kuralının beklediği hizaya (RSP % 16 == 8) getirir. */
+/* A new task's stack is prepared with a frame that arch_context_switch "restores" the first
+ * time: 6 zeroed registers and entry as the return address. The fake return address on top
+ * gives entry the stack alignment the C calling convention expects (RSP % 16 == 8). */
 uint64_t arch_stack_init(uint64_t stack_top, void (*entry)(void))
 {
     uint64_t *sp = (uint64_t *)(stack_top & ~0xFULL);
-    *--sp = 0;                          /* entry'nin "dönüş adresi" (hiç dönmez) */
-    *--sp = (uint64_t)entry;            /* arch_context_switch'in ret'i buraya gider */
+    *--sp = 0;                          /* entry's "return address" (it never returns) */
+    *--sp = (uint64_t)entry;            /* arch_context_switch's ret goes here */
     for (int i = 0; i < 6; i++)         /* rbp, rbx, r12, r13, r14, r15 */
         *--sp = 0;
     return (uint64_t)sp;

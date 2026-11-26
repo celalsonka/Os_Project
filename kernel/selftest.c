@@ -1,9 +1,9 @@
 /*
- * selftest.c — Mimariden bağımsız kodun açılış testleri.
+ * selftest.c — Boot-time tests of the architecture-independent code.
  *
- * libc'yi ve bellek yönetimini kendimiz yazdığımız için hataları erken yakalamak önemli:
- * yanlış biçimlenen bir sayı ya da iki kez verilen bir sayfa, ileride bambaşka bir yerde
- * anlaşılmaz bir çökme olarak görünür. printf beklentileri C standardındaki davranıştır.
+ * We wrote our own C library and memory management, so catching mistakes early matters:
+ * a badly formatted number or a page handed out twice would otherwise show up later as an
+ * unrelated, puzzling crash. The printf expectations are the behaviour of standard C.
  */
 #include "selftest.h"
 
@@ -26,11 +26,11 @@ static void check(int ok, const char *what)
         passed++;
     } else {
         failed++;
-        kprintf("  BASARISIZ: %s\n", what);
+        kprintf("  FAILED: %s\n", what);
     }
 }
 
-/* ksnprintf çıktısını beklenenle karşılaştırır; ifadenin kendisi mesaj olur. */
+/* Compares ksnprintf output with the expected text; the call itself is the message. */
 #define CHECK_FMT(expected, ...)                                \
     do {                                                        \
         char buf_[64];                                          \
@@ -50,23 +50,23 @@ static void test_kprintf(void)
     CHECK_FMT("0x0000000000001234", "%p", (void *)0x1234);
     CHECK_FMT("7 ab", "%zu %lx", (size_t)7, 0xabUL);
     CHECK_FMT("A%", "%c%%", 'A');
-    CHECK_FMT("[ğü  ]", "[%-4s]", "ğü");          /* Genişlik karakter sayar */
+    CHECK_FMT("[ğü  ]", "[%-4s]", "ğü");          /* The width counts characters */
 
     char small[4];
     int n = ksnprintf(small, sizeof(small), "abcdef");
-    check(n == 6 && strcmp(small, "abc") == 0, "ksnprintf kesme");
+    check(n == 6 && strcmp(small, "abc") == 0, "ksnprintf truncation");
 }
 
 static void test_string(void)
 {
     char buf[8] = "abcdef";
-    memmove(buf + 1, buf, 5);                       /* Çakışan bölge, ileri */
-    check(memcmp(buf, "aabcde", 6) == 0, "memmove ileri");
-    memmove(buf, buf + 1, 5);                       /* Çakışan bölge, geri */
-    check(memcmp(buf, "abcdee", 6) == 0, "memmove geri");
+    memmove(buf + 1, buf, 5);                       /* Overlapping, forwards */
+    check(memcmp(buf, "aabcde", 6) == 0, "memmove forwards");
+    memmove(buf, buf + 1, 5);                       /* Overlapping, backwards */
+    check(memcmp(buf, "abcdee", 6) == 0, "memmove backwards");
     check(strcmp("abc", "abd") < 0 && strcmp("b", "a") > 0 && strcmp("x", "x") == 0,
           "strcmp");
-    check(strlen("ğ") == 2, "strlen UTF-8 bayt sayar");
+    check(strlen("ğ") == 2, "strlen counts UTF-8 bytes");
 }
 
 static void test_utf8(void)
@@ -76,7 +76,7 @@ static void test_utf8(void)
           "utf8_encode ğ");
     check(utf8_encode(0x20AC, out) == 3, "utf8_encode €");
 
-    /* "ğ€" + bozuk bayt (0x80) + "A" -> U+011F, U+20AC, U+FFFD, 'A' */
+    /* "ğ€" + a stray byte (0x80) + "A" -> U+011F, U+20AC, U+FFFD, 'A' */
     const uint8_t input[] = { 0xC4, 0x9F, 0xE2, 0x82, 0xAC, 0x80, 'A' };
     const uint32_t expected[] = { 0x011F, 0x20AC, UTF8_REPLACEMENT, 'A' };
     struct utf8_decoder d = { 0 };
@@ -89,7 +89,7 @@ static void test_utf8(void)
     check(count == 4 && memcmp(got, expected, sizeof(expected)) == 0, "utf8_decode");
 }
 
-/* Her gömülü font yüklenebiliyor ve Türkçe harflerin kendi glifi var mı? */
+/* Does every embedded font load, with its own glyph for the Turkish letters? */
 static void test_fonts(void)
 {
     const char *active = font_current()->name;
@@ -100,12 +100,12 @@ static void test_fonts(void)
             ok = font_has_glyph(turkish[k]);
         check(ok, font_name(i));
     }
-    check(font_select(active), "etkin fonta geri dönüş");
-    check(!font_select("yok-boyle-font") && font_current()->name == active,
-          "bilinmeyen font etkin fontu bozmaz");
+    check(font_select(active), "switch back to the active font");
+    check(!font_select("no-such-font") && font_current()->name == active,
+          "an unknown font keeps the active font");
 }
 
-/* Ayrılan sayfalar farklı, hizalı, sıfırlanmış; serbest bırakınca sayaç geri geliyor. */
+/* Allocated pages are distinct, aligned and zeroed; freeing restores the counter. */
 static void test_pmm(void)
 {
     enum { N = 64 };
@@ -117,13 +117,13 @@ static void test_pmm(void)
         for (int j = 0; j < i; j++)
             ok = ok && pages[i] != pages[j];
     }
-    check(ok && pmm_free_pages() == before - N, "pmm_alloc: farkli, hizali, sifir");
+    check(ok && pmm_free_pages() == before - N, "pmm_alloc: distinct, aligned, zeroed");
     for (int i = 0; i < N; i++)
         pmm_free(pages[i]);
-    check(pmm_free_pages() == before, "pmm_free sayaci geri getirir");
+    check(pmm_free_pages() == before, "pmm_free restores the counter");
 }
 
-/* Karışık ayır/bırak sonrası komşu birleştirme heap'i eski haline döndürmeli. */
+/* After mixed allocations and frees, merging neighbours must restore the heap. */
 static void test_heap(void)
 {
     size_t before = heap_free_bytes();
@@ -133,38 +133,38 @@ static void test_heap(void)
     bool ok = true;
     for (int i = 0; i < 8; i++)
         ok = ok && p[i] && (uintptr_t)p[i] % 16 == 0;
-    check(ok, "kmalloc: 16 bayt hizali");
-    memset(p[3], 0xAB, 400);                    /* Komşu bloğun başlığını bozmamalı */
-    for (int i = 0; i < 8; i += 2)              /* Önce tekler, sonra çiftler: delikler oluşur */
+    check(ok, "kmalloc: 16-byte aligned");
+    memset(p[3], 0xAB, 400);                    /* Must not damage the next block's header */
+    for (int i = 0; i < 8; i += 2)              /* Even blocks first, then odd: holes appear */
         kfree(p[i]);
     for (int i = 1; i < 8; i += 2)
         kfree(p[i]);
-    check(heap_free_bytes() == before, "kfree: bloklar birlesir");
+    check(heap_free_bytes() == before, "kfree merges blocks");
     void *big = kmalloc(before - 64);
-    check(big != NULL, "parcalanma yok: buyuk blok ayrilabilir");
+    check(big != NULL, "no fragmentation: a large block fits");
     kfree(big);
 }
 
-/* Çekirdek adres alanının izinleri ve ayrı bir kullanıcı adres alanı. */
+/* Permissions of the kernel address space, and a separate user address space. */
 static void test_paging(void)
 {
     uint64_t phys;
     int flags;
-    check(!arch_translate(0, 0, &phys, &flags), "adres 0 eslenmemis (NULL yakalanir)");
+    check(!arch_translate(0, 0, &phys, &flags), "address 0 unmapped (NULL is caught)");
     check(arch_translate(0, (uint64_t)&selftest_run, &phys, &flags) &&
-              (flags & MAP_EXEC) && !(flags & MAP_WRITE), "cekirdek kodu salt okunur");
+              (flags & MAP_EXEC) && !(flags & MAP_WRITE), "kernel code is read-only");
     check(arch_translate(0, (uint64_t)&passed, &phys, &flags) && (flags & MAP_WRITE) &&
-              !(flags & MAP_USER) && !(flags & MAP_EXEC), "cekirdek verisi: yazilir, NX, programa kapali");
+              !(flags & MAP_USER) && !(flags & MAP_EXEC), "kernel data: writable, NX, not for programs");
 
     uint64_t before = pmm_free_pages();
     uint64_t space = arch_space_create();
     uint64_t page = pmm_alloc();
     bool ok = space && page && arch_map(space, USER_SPACE_BASE, page, MAP_USER | MAP_WRITE);
     check(ok && arch_translate(space, USER_SPACE_BASE, &phys, &flags) && phys == page &&
-              (flags & MAP_USER), "kullanici adres alani");
-    check(!arch_translate(0, USER_SPACE_BASE, &phys, &flags), "adres alanlari ayri");
-    arch_space_destroy(space);                  /* Sayfa ve tablolar geri verilir */
-    check(pmm_free_pages() == before, "adres alani tamamen serbest birakilir");
+              (flags & MAP_USER), "user address space");
+    check(!arch_translate(0, USER_SPACE_BASE, &phys, &flags), "address spaces are separate");
+    arch_space_destroy(space);                  /* The page and the tables are given back */
+    check(pmm_free_pages() == before, "an address space is freed completely");
 }
 
 void selftest_run(void)
@@ -176,7 +176,7 @@ void selftest_run(void)
     test_pmm();
     test_heap();
     test_paging();
-    kprintf("selftest: %d/%d basarili\n", passed, passed + failed);
+    kprintf("selftest: %d/%d passed\n", passed, passed + failed);
     if (failed)
-        panic("selftest: %d test basarisiz", failed);
+        panic("selftest: %d tests failed", failed);
 }

@@ -1,6 +1,0 @@
-# İki sayıyı okur ve toplar
-yaz "Birinci sayı:"
-oku a
-yaz "İkinci sayı:"
-oku b
-yaz "Toplam: ", a + b

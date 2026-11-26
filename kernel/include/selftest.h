@@ -1,10 +1,11 @@
 /*
- * selftest.h — Açılışta kendi kütüphanemizi (kprintf, string, utf8, font) sınar.
+ * selftest.h — Boot-time tests of our own library (kprintf, string, utf8, fonts) and of
+ * memory management (pmm, heap, paging).
  */
 #ifndef SELFTEST_H
 #define SELFTEST_H
 
-/* Testleri çalıştırır, sonucu yazar; bir test bile başarısızsa panic. */
+/* Runs the tests and prints the result; panics if any test fails. */
 void selftest_run(void);
 
 #endif

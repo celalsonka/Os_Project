@@ -10,8 +10,8 @@ Asıl amaç işletim sisteminin adımlarının ve işleyişinin **anlaşılması
 2. **Sade kal, boilerplate yazma.** Kod yazmadan önce sor: "İstenen bu mu? Yazmadan çözülür mü? İkinci bir kullanıcısı var mı?" İstenmeyen özellik, "ileride lazım olur" kodu, tek kullanıcılı soyutlama, kullanılmayan fonksiyon, savunmacı yığınlar yok. Ayrıntı: `Os_docs/os-gecis-paketi/docs/06-sadelik-kurallari.md`.
 3. **Küçük adım, her adım çalışır.** Bir aşama birkaç küçük adıma bölünür; her adımdan sonra `make test` geçer. Önce kavramı anlat, sonra kodu yaz.
 4. **Her aşamada dur.** Aşama bitince: ne yapıldı (öğrenci seviyesinde 3-6 cümle, hangi kavram ve neden), nasıl doğrulandı, değişen dosyalar ve satır sayısı (`wc -l`). Kullanıcı onayı olmadan sonraki aşamaya geçme.
-5. **Türkçe "neden" yorumu.** Dosya başında 2-5 satırlık amaç; önemli satırlarda *neden* (ne yaptığı koddan okunur). Yeni kavram (A20, GDT, PAE, IDT...) ilk geçtiği yerde 1-2 cümleyle açıklanır. Asm yordamlarında: girdi / çıktı / bozulan yazmaçlar.
-6. **Sihirli sayı yok.** Her donanım sabiti adlandırılır (`equ` / `#define`) ve kaynağı yorumda yazar (`; Kaynak: OSDev "A20 Line"`).
+5. **OS'in her parçası İngilizce** (kod, yorumlar, ekran mesajları, komutlar, program adları); bu belgeler ve kullanıcıyla konuşma Türkçe. Yorumlar *neden* der: dosya başında 2-5 satırlık amaç, önemli satırlarda gerekçe. Yeni kavram (A20, GDT, PAE, IDT...) ilk geçtiği yerde 1-2 cümleyle açıklanır. Asm yordamlarında: in / out / clobbers.
+6. **Sihirli sayı yok.** Her donanım sabiti adlandırılır (`equ` / `#define`) ve kaynağı yorumda yazar (`; Source: OSDev "A20 Line"`).
 7. **Tahminle düzeltme yok.** Hata olursa önce kanıt topla (seri log, QEMU monitörü, `-d int,cpu_reset`, GDB), nedenini açıkla, sonra düzelt (`Os_docs/os-gecis-paketi/docs/05-hata-ayiklama.md`).
 8. **Doğrulamadan "bitti" deme.** `make test` + seri log + `build/screen*.png`'yi gerçekten açıp bak. Denenmeyeni "denenmedi" diye yaz; başarısızsa açıkça söyle.
 9. **Emin olmadığın donanım ayrıntısını uydurma.** Önce `Os_docs` belgeleri, sonra OSDev wiki / Intel SDM; bulamazsan "emin değilim" de.
@@ -20,7 +20,8 @@ Asıl amaç işletim sisteminin adımlarının ve işleyişinin **anlaşılması
 12. Kapsam koruması: yalnızca istenen aşamanın işi; ilgisiz yeniden düzenleme/biçim değişikliği yok. Yeni dosya eklemeden önce adını ve tek cümlelik amacını kullanıcıya söyle.
 
 ## Komutlar
-`make` (derle) · `make run` (pencereli QEMU) · `make test` (başsız; sistemi uçtan uca sınar, ekran görüntüleri alır) · `make clean` · `make disk-sifirla` (kalıcı kullanıcı diskini `kullanici.img` ilk haline döndürür)
+`make` (derle) · `make run` (pencereli QEMU) · `make test` (önce `make test-cc`: derleyici testleri ana makinede; sonra QEMU'da uçtan uca test, ekran görüntüleri) · `make clean` · `make reset-disk` (kalıcı kullanıcı diskini `user.img` ilk haline döndürür)
+Gerekenler: `gcc binutils nasm make qemu-system-x86 dosfstools mtools console-setup-linux`
 
 ## Belgeler (`Os_docs/os-gecis-paketi/docs/`)
 Bu belgeler eski UEFI kodundan **geçiş** için yazıldı; teknik içerikleri (boot süreci, tuzaklar, kaynaklar) geçerli,

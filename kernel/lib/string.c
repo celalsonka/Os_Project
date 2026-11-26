@@ -1,8 +1,8 @@
 /*
- * string.c — Bellek ve metin fonksiyonları (libc yerine).
- * Basit bayt döngüleri: hızdan çok okunabilirlik. Makefile'daki
- * -fno-tree-loop-distribute-patterns, gcc'nin memset döngüsünü "memset çağrısına"
- * çevirip kendini sonsuza dek çağırmasını engeller.
+ * string.c — Memory and string functions (instead of the C library).
+ * Plain byte loops: readability over speed. The Makefile's
+ * -fno-tree-loop-distribute-patterns keeps gcc from turning the memset loop into a call to
+ * memset, which would then call itself forever.
  */
 #include "string.h"
 
@@ -25,7 +25,7 @@ void *memcpy(void *dest, const void *src, size_t n)
     return dest;
 }
 
-/* Bölgeler çakışabilir: hedef kaynağın ilerisindeyse sondan başa kopyala. */
+/* The regions may overlap: if the destination is above the source, copy backwards. */
 void *memmove(void *dest, const void *src, size_t n)
 {
     uint8_t *d = dest;

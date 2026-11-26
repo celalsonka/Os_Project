@@ -1,9 +1,10 @@
 /*
- * arch.h — Mimariye özel kodun ortak kernel'e sunduğu arayüz.
+ * arch.h — The interface between the portable kernel and architecture-specific code.
  *
- * Ortak kod (kernel/) donanıma yalnızca bu fonksiyonlarla dokunur; her mimari
- * (şimdilik arch/x86_64/) bunları kendi yöntemiyle uygular. Dosyanın sonundaki
- * "kernel_*" fonksiyonları ters yöndedir: ortak kernel tanımlar, mimari çağırır.
+ * Portable code (kernel/) touches the hardware only through these functions; each
+ * architecture (for now arch/x86_64/) implements them its own way. The "kernel_*"
+ * functions at the end go the other way: the portable kernel defines them, the
+ * architecture code calls them.
  */
 #ifndef ARCH_H
 #define ARCH_H
@@ -14,55 +15,56 @@
 #include "boot_info.h"
 
 #define PAGE_SIZE 4096
-#define TIMER_HZ  100                           /* Zamanlayıcı kesmesi: saniyede 100 tik */
+#define TIMER_HZ  100                           /* Timer interrupts per second */
 
-/* Kullanıcı programlarının sanal adres aralığı (her programın kendi adres alanında). */
+/* Virtual address range of user programs (inside each program's own address space). */
 #define USER_SPACE_BASE 0x0000008000000000ULL   /* 512 GiB */
 #define USER_SPACE_END  0x0000010000000000ULL   /* 1 TiB */
 
-/* ---- Başlatma ve işlemci ---- */
+/* ---- Start-up and CPU ---- */
 void arch_serial_init(void);
 void arch_serial_putc(char c);
-void arch_init(void);                   /* GDT, TSS, IDT, PIC, zamanlayıcı; kesmeler kapalı kalır */
+void arch_init(void);                   /* GDT, TSS, IDT, PIC, timer; interrupts stay off */
 _Noreturn void arch_halt(void);
 
-/* ---- Kesme bayrağı: tek çekirdekte "kilit" kesmeleri kapatmaktır ---- */
+/* ---- Interrupt flag: on a single CPU, "taking a lock" means disabling interrupts ---- */
 void arch_enable_interrupts(void);
-uint64_t arch_irq_save(void);           /* Kesmeleri kapatır, önceki durumu döndürür */
+uint64_t arch_irq_save(void);           /* Disables interrupts, returns the previous state */
 void arch_irq_restore(uint64_t state);
-void arch_wait_for_interrupt(void);     /* Kesmeleri açar ve bir kesme gelene kadar uyur */
+void arch_wait_for_interrupt(void);     /* Enables interrupts and sleeps until one arrives */
 
-/* ---- Sayfalama. "space" bir adres alanıdır; 0 = çekirdeğin adres alanı ---- */
+/* ---- Paging. A "space" is an address space; 0 = the kernel's ---- */
 enum map_flags {
     MAP_WRITE       = 1 << 0,
     MAP_EXEC        = 1 << 1,
-    MAP_USER        = 1 << 2,           /* Kullanıcı programı erişebilir */
-    MAP_FRAMEBUFFER = 1 << 3,           /* Yazma birleştirmeli önbellek (ekran belleği) */
+    MAP_USER        = 1 << 2,           /* Accessible to user programs */
+    MAP_FRAMEBUFFER = 1 << 3,           /* Write-combining (video memory) */
 };
 void arch_paging_init(const struct boot_info *bi);
 bool arch_map(uint64_t space, uint64_t virt, uint64_t phys, int flags);
 bool arch_translate(uint64_t space, uint64_t virt, uint64_t *phys, int *flags);
-uint64_t arch_space_create(void);       /* Çekirdek yarısı paylaşılan yeni adres alanı; 0 = bellek yok */
-void arch_space_destroy(uint64_t space);/* Kullanıcı yarısındaki tüm sayfaları da serbest bırakır */
+uint64_t arch_space_create(void);       /* New space sharing the kernel half; 0 = out of memory */
+void arch_space_destroy(uint64_t space);/* Also frees every page of the user half */
 void arch_space_switch(uint64_t space);
 
-/* ---- Görevler ---- */
-/* Yeni görevin yığınını, ilk arch_context_switch "entry"ye dönecek şekilde hazırlar. */
+/* ---- Tasks ---- */
+/* Prepares a new task's stack so that the first arch_context_switch "returns" to entry. */
 uint64_t arch_stack_init(uint64_t stack_top, void (*entry)(void));
 void arch_context_switch(uint64_t *save_sp, uint64_t new_sp);
-void arch_set_kernel_stack(uint64_t top);       /* Kullanıcı modundan kesme gelince kullanılacak yığın */
-/* Halka 3'e geçer; programın ilk argümanı (RDI) arg olur. */
+void arch_set_kernel_stack(uint64_t top);       /* Stack used when an interrupt comes from user mode */
+/* Drops to ring 3; arg becomes the program's first argument (RDI). */
 _Noreturn void arch_enter_user(uint64_t entry, uint64_t user_stack, uint64_t arg);
 
-/* ---- Disk: tek sektör (512 bayt). disk 0 = açılış diski, 1 = kullanıcı diski ---- */
+/* ---- Disk: one 512-byte sector at a time. disk 0 = boot disk, 1 = user disk ---- */
 #define SECTOR_SIZE 512
 bool arch_disk_read(int disk, uint64_t lba, void *buf);
 bool arch_disk_write(int disk, uint64_t lba, const void *buf);
+bool arch_disk_flush(int disk);         /* Write barrier: earlier writes are now durable */
 
-/* ---- Ortak kernel'in tanımladığı, mimarinin çağırdığı fonksiyonlar ---- */
-void kernel_timer_tick(void);                   /* Her zamanlayıcı kesmesinde */
-void kernel_key_pressed(uint32_t c);            /* Klavye kesmesinde: Unicode, '\n' '\b', Ctrl+C = 3 */
+/* ---- Defined by the portable kernel, called by the architecture code ---- */
+void kernel_timer_tick(void);                   /* On every timer interrupt */
+void kernel_key_pressed(uint32_t c);            /* On a key press: Unicode, '\n' '\b', Ctrl+C = 3 */
 uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3);
-_Noreturn void kernel_user_fault(void);         /* Kullanıcı programı işlemci hatası yaptı */
+_Noreturn void kernel_user_fault(void);         /* A user program caused a CPU fault */
 
 #endif

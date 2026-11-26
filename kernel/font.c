@@ -1,21 +1,21 @@
 /*
- * font.c — Gömülü PSF fontlarını ayrıştırır ve kod noktası -> glif eşlemesini kurar.
+ * font.c — Parses the embedded PSF fonts and builds the code point -> glyph table.
  *
- * Fontlar Linux'un console-setup paketinden gelir (Terminus: SIL OFL 1.1; VGA: kamu malı)
- * ve derlemede .incbin ile kernel'in .rodata bölümüne gömülür (Makefile, build/fonts/).
- * Lat15-* fontları Türkçe harfleri (ğ ı İ ş...) içerir.
- * İki biçim var (kaynak: kbd projesi, "psffontformat"; OSDev "PC Screen Font"):
- *   PSF1: 4 bayt başlık; genişlik hep 8; 256/512 glif; Unicode tablosu 16-bit sayılar.
- *   PSF2: 32 bayt başlık; her boyut; Unicode tablosu UTF-8.
- * Her iki tabloda bir glifin girdisi "son" işaretiyle (PSF1 0xFFFF, PSF2 0xFF) biter;
- * araya giren "dizi" işaretinden (0xFFFE / 0xFE) sonrası birleşik karakterlerdir, atlanır.
+ * The fonts come from Linux's console-setup package (Terminus: SIL OFL 1.1; VGA: public
+ * domain) and are embedded into the kernel's .rodata with .incbin (Makefile, build/fonts/).
+ * The Lat15-* fonts contain the Turkish letters (ğ ı İ ş ...).
+ * Two formats exist (sources: the kbd project's "psffontformat"; OSDev "PC Screen Font"):
+ *   PSF1: 4-byte header; always 8 wide; 256/512 glyphs; Unicode table of 16-bit numbers.
+ *   PSF2: 32-byte header; any size; Unicode table in UTF-8.
+ * In both tables a glyph's entry ends with a terminator (PSF1 0xFFFF, PSF2 0xFF); what follows
+ * a "sequence" marker (0xFFFE / 0xFE) are combined characters, which are skipped.
  */
 #include "font.h"
 
 #include "string.h"
 #include "utf8.h"
 
-/* Font dosyasını .rodata'ya gömer; sym = başı, sym_end = sonu. */
+/* Embeds a font file into .rodata; sym = its start, sym_end = its end. */
 #define EMBED_FONT(sym, file)                                      \
     __asm__(".section .rodata\n" #sym ":\n"                        \
             ".incbin \"" FONT_DIR "/" file ".psf\"\n" #sym "_end:\n" \
@@ -35,14 +35,14 @@ static const struct {
     { "terminus16", font_terminus16, font_terminus16_end },     /* 8x16 */
     { "terminus24", font_terminus24, font_terminus24_end },     /* 12x24 */
     { "terminus32", font_terminus32, font_terminus32_end },     /* 16x32 */
-    { "vga16", font_vga16, font_vga16_end },                    /* 8x16, klasik VGA */
+    { "vga16", font_vga16, font_vga16_end },                    /* 8x16, the classic VGA font */
     { "vga8", font_vga8, font_vga8_end },                       /* 8x8 */
 };
 #define EMBEDDED_COUNT (sizeof(embedded) / sizeof(embedded[0]))
 
 #define PSF1_MAGIC      0x0436
-#define PSF1_MODE512    0x01    /* 512 glif (yoksa 256) */
-#define PSF1_HAS_TABLE  0x06    /* Unicode tablosu var */
+#define PSF1_MODE512    0x01    /* 512 glyphs (otherwise 256) */
+#define PSF1_HAS_TABLE  0x06    /* Has a Unicode table */
 #define PSF1_SEPARATOR  0xFFFF
 #define PSF1_SEQUENCE   0xFFFE
 #define PSF2_MAGIC      0x864AB572
@@ -50,20 +50,20 @@ static const struct {
 #define PSF2_SEPARATOR  0xFF
 #define PSF2_SEQUENCE   0xFE
 
-#define NO_GLYPH        0xFFFF  /* glyph_of[] içinde "bu kod noktasının glifi yok" */
-#define MAP_SIZE        0x10000 /* Yalnızca Temel Çok Dilli Düzlem (U+0000-U+FFFF) */
+#define NO_GLYPH        0xFFFF  /* In glyph_of[]: "no glyph for this code point" */
+#define MAP_SIZE        0x10000 /* Only the Basic Multilingual Plane (U+0000-U+FFFF) */
 
 static struct font current;
-static uint16_t glyph_of[MAP_SIZE];     /* Kod noktası -> glif numarası (128 KiB) */
-static uint16_t fallback;               /* Bulunamayan karakterler için glif */
+static uint16_t glyph_of[MAP_SIZE];     /* Code point -> glyph number (128 KiB) */
+static uint16_t fallback;               /* Glyph for characters the font lacks */
 
-/* Dosyadaki sayılar little-endian ve hizasız olabilir: bayt bayt oku. */
+/* Numbers in the file are little-endian and may be unaligned: read byte by byte. */
 static uint32_t read16(const uint8_t *p) { return p[0] | (p[1] << 8); }
 static uint32_t read32(const uint8_t *p) { return read16(p) | (read16(p + 2) << 16); }
 
 static void map(uint32_t cp, uint32_t glyph)
 {
-    if (cp < MAP_SIZE && glyph_of[cp] == NO_GLYPH)     /* İlk eşleşme geçerli */
+    if (cp < MAP_SIZE && glyph_of[cp] == NO_GLYPH)     /* The first match wins */
         glyph_of[cp] = (uint16_t)glyph;
 }
 
@@ -80,7 +80,7 @@ static void read_psf1_table(const uint8_t *p, const uint8_t *end)
             else if (!in_sequence)
                 map(value, glyph);
         }
-        p += 2;                                         /* Ayıracı atla */
+        p += 2;                                         /* Skip the terminator */
     }
 }
 
@@ -96,12 +96,12 @@ static void read_psf2_table(const uint8_t *p, const uint8_t *end)
             else if (utf8_decode(&dec, *p, &cp) && !in_sequence)
                 map(cp, glyph);
         }
-        p++;                                            /* Ayıracı atla */
+        p++;                                            /* Skip the terminator */
     }
 }
 
-/* Başlığı okuyup *f'yi doldurur; Unicode tablosunun başını döndürür.
- * Tablosuz fontta glif başını, bozuk dosyada NULL döndürür. */
+/* Reads the header into *f; returns the start of the Unicode table, the start of the
+ * glyphs for a font without a table, or NULL for a damaged file. */
 static const uint8_t *parse_header(const uint8_t *data, const uint8_t *end, struct font *f)
 {
     size_t size = (size_t)(end - data);
@@ -113,7 +113,7 @@ static const uint8_t *parse_header(const uint8_t *data, const uint8_t *end, stru
         f->glyphs = data + 4;
         has_table = data[2] & PSF1_HAS_TABLE;
     } else if (size >= 32 && read32(data) == PSF2_MAGIC) {
-        f->glyphs = data + read32(data + 8);            /* Başlık boyutu */
+        f->glyphs = data + read32(data + 8);            /* Header size */
         has_table = read32(data + 12) & PSF2_HAS_TABLE;
         f->glyph_count = read32(data + 16);
         f->height = read32(data + 24);
@@ -137,11 +137,11 @@ bool font_select(const char *name)
         struct font f = { .name = embedded[i].name };
         const uint8_t *table = parse_header(embedded[i].start, embedded[i].end, &f);
         if (!table)
-            return false;               /* Etkin font değişmeden kalır */
+            return false;               /* The active font stays unchanged */
         current = f;
 
         memset(glyph_of, 0xFF, sizeof(glyph_of));       /* Hepsi NO_GLYPH */
-        if (table == current.glyphs) {                  /* Tablo yok: glif n = karakter n */
+        if (table == current.glyphs) {                  /* No table: glyph n = character n */
             for (uint32_t g = 0; g < current.glyph_count; g++)
                 map(g, g);
         } else if (read16(embedded[i].start) == PSF1_MAGIC) {

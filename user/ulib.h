@@ -1,9 +1,10 @@
 /*
- * ulib.h — Kullanıcı programlarının küçük kütüphanesi: sistem çağrıları ve yardımcılar.
+ * ulib.h — Small library for the user programs in user/, built with the host gcc.
  *
- * Programlar çekirdeğe yalnızca "int 0x80" ile ulaşır (include/syscall.h). Bu fonksiyonlar
- * numarayı RAX'a, argümanları RDI/RSI/RDX'e koyup kesmeyi tetikler. Program
- * main(const char *arg) ile başlar; arg, komut satırında adından sonra yazılanlardır.
+ * Programs reach the kernel only through "int 0x80" (include/syscall.h): these wrappers
+ * put the number in RAX and the arguments in RDI/RSI/RDX and trigger the interrupt.
+ * A program starts at main(const char *arg); arg is what followed its name on the command
+ * line. (Programs compiled inside the OS by cc use fs/system/libc.c instead.)
  */
 #ifndef ULIB_H
 #define ULIB_H
@@ -33,7 +34,7 @@ static inline void sleep(long ms) { syscall3(SYS_SLEEP, ms, 0, 0); }
 static inline long uptime(void) { return syscall3(SYS_UPTIME, 0, 0, 0); }
 static inline long getpid(void) { return syscall3(SYS_GETPID, 0, 0, 0); }
 
-/* Klavyeden bir satır ('\0' ile sonlanır); uzunluğu döndürür. */
+/* One line from the keyboard ('\0' terminated); returns its length. */
 static inline long read_line(char *buf, size_t size) { return syscall3(SYS_READ, (long)buf, (long)size, 0); }
 
 static inline long spawn(const char *name, const char *arg) { return syscall3(SYS_SPAWN, (long)name, (long)arg, 0); }
@@ -51,9 +52,9 @@ static inline long file_delete(const char *name) { return syscall3(SYS_FILE_DELE
 
 void print(const char *text);
 void print_number(long n);
-bool parse_number(const char *s, long *out);    /* "-12" gibi ondalık tam sayı */
+bool parse_number(const char *s, long *out);    /* Decimal, e.g. "-12" */
 
-/* gcc yapı kopyalamaları için bu dördünü kendiliğinden çağırabilir: tanımlı olmalılar. */
+/* gcc may call these four by itself (e.g. for struct copies), so they must exist. */
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
 void *memcpy(void *dest, const void *src, size_t n);

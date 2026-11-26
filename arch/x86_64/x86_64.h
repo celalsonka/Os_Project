@@ -1,24 +1,24 @@
 /*
- * x86_64.h — x86_64 katmanının iç başlığı (yalnızca arch/x86_64/ içinden kullanılır).
+ * x86_64.h — Internal header of the x86_64 layer (used only inside arch/x86_64/).
  *
- * Port G/Ç ve özel yazmaç erişimi (in/out, MSR, CPUID, CR2/CR3) ile dosyalar arası
- * paylaşılan tanımlar: GDT seçicileri ve kesme anında yığında oluşan çerçeve.
+ * Port I/O and special register access (in/out, MSR, CPUID, CR2/CR3), and definitions
+ * shared between files: GDT selectors and the frame pushed on the stack by an interrupt.
  */
 #ifndef ARCH_X86_64_H
 #define ARCH_X86_64_H
 
 #include <stdint.h>
 
-/* GDT seçicileri (gdt.c'deki tablonun bayt ofsetleri). "| 3" istek ayrıcalığıdır (RPL):
- * kullanıcı (halka 3) seçicileri bu bitlerle kullanılır. */
+/* GDT selectors (byte offsets into the table in gdt.c). "| 3" is the requested privilege
+ * level (RPL): selectors for user code (ring 3) carry these bits. */
 #define KERNEL_CS 0x08
 #define KERNEL_DS 0x10
 #define USER_DS   (0x18 | 3)
 #define USER_CS   (0x20 | 3)
 #define TSS_SEL   0x28
 
-/* Kesme çerçevesi: isr.asm'nin kaydettiği yazmaçlar + vektör/hata kodu + CPU'nun ittikleri.
- * Alan sırası isr.asm'deki push sırasının tersidir (yığın aşağı büyür). */
+/* Interrupt frame: registers saved by isr.asm + vector/error code + what the CPU pushed.
+ * The field order is the reverse of the push order in isr.asm (the stack grows down). */
 struct regs {
     uint64_t r15, r14, r13, r12, r11, r10, r9, r8;
     uint64_t rbp, rdi, rsi, rdx, rcx, rbx, rax;
@@ -45,7 +45,7 @@ static inline uint8_t inb(uint16_t port)
     return value;
 }
 
-/* Port 0x80 (kullanılmayan "POST kodu" portu) yazmak ~1 µs bekletir: eski cihazlara zaman tanır. */
+/* Writing to port 0x80 (the unused "POST code" port) takes ~1 µs: gives old devices time. */
 static inline void io_wait(void)
 {
     outb(0x80, 0);
@@ -56,7 +56,7 @@ static inline void cpu_relax(void)
     __asm__ volatile("pause");
 }
 
-/* MSR (Model Specific Register): işlemci özelliklerini açıp kapatan özel yazmaçlar. */
+/* MSR (Model Specific Register): special registers that switch CPU features on and off. */
 static inline uint64_t rdmsr(uint32_t msr)
 {
     uint32_t lo, hi;

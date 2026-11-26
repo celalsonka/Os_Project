@@ -1,10 +1,10 @@
 /*
- * boot_info.h — Bootloader ile kernel arasındaki sözleşme.
+ * boot_info.h — The contract between the loader and the kernel.
  *
- * boot/stage2.asm bu yapıyı 0x9000 adresine yazar, kernel'e atlarken adresini
- * RDI'ya koyar. Kernel firmware (BIOS) hakkında yalnızca bu yapıdan bilgi alır.
- * Alanların bayt ofsetleri stage2.asm'deki BI_* sabitleriyle aynı olmalı;
- * kernel/main.c'deki _Static_assert'ler bunu derleme anında denetler.
+ * boot/stage2.asm writes this structure at address 0x9000 and passes its address in RDI
+ * when it jumps to the kernel. The kernel learns about the firmware (BIOS) only from here.
+ * The byte offsets of the fields must match the BI_* constants in stage2.asm;
+ * the _Static_asserts in kernel/main.c check this at compile time.
  */
 #ifndef BOOT_INFO_H
 #define BOOT_INFO_H
@@ -14,33 +14,33 @@
 #define BOOT_INFO_MAGIC   0x4F464E49544F4F42ULL /* "BOOTINFO" (little-endian) */
 #define BOOT_INFO_VERSION 1
 
-/* E820 bellek türleri (BIOS'un verdiği numaralar, dönüştürülmeden). */
+/* E820 memory types (the BIOS's numbers, unchanged). */
 enum mem_type {
-    MEM_USABLE           = 1, /* Boş RAM */
-    MEM_RESERVED         = 2, /* Dokunma: BIOS, cihaz belleği... */
-    MEM_ACPI_RECLAIMABLE = 3, /* ACPI tabloları; okunduktan sonra kullanılabilir */
-    MEM_ACPI_NVS         = 4, /* ACPI'nin kalıcı alanı */
-    MEM_BAD              = 5, /* Bozuk RAM */
+    MEM_USABLE           = 1, /* Free RAM */
+    MEM_RESERVED         = 2, /* Do not touch: BIOS, device memory ... */
+    MEM_ACPI_RECLAIMABLE = 3, /* ACPI tables; usable once they have been read */
+    MEM_ACPI_NVS         = 4, /* ACPI's persistent storage */
+    MEM_BAD              = 5, /* Faulty RAM */
 };
 
-/* Bir E820 girdisi (24 bayt). BIOS girdiyi doğrudan buraya yazar.
- * Liste sırasız olabilir, girdiler çakışabilir; listede olmayan yer "reserved"dır. */
+/* One E820 entry (24 bytes), written here directly by the BIOS. The list may be unsorted
+ * and entries may overlap; anything not listed is "reserved". */
 struct mem_region {
     uint64_t base;
     uint64_t length;
     uint32_t type;      /* enum mem_type */
-    uint32_t acpi_attr; /* ACPI 3.0 ek öznitelik */
+    uint32_t acpi_attr; /* ACPI 3.0 extended attributes */
 };
 
-/* VBE doğrusal framebuffer. base == 0 ise grafik modu açılamadı. */
+/* VBE linear framebuffer. base == 0 means no graphics mode could be set. */
 struct framebuffer_info {
-    uint64_t base;   /* Fiziksel adres */
+    uint64_t base;   /* Physical address */
     uint64_t size;   /* pitch * height */
     uint32_t width;
     uint32_t height;
-    uint32_t pitch;  /* Bir satırın BAYT uzunluğu; width*4'ten büyük olabilir */
-    uint32_t bpp;    /* Piksel başına bit (32 bekleniyor) */
-    /* Piksel = (r << red_shift) | (g << green_shift) | (b << blue_shift) */
+    uint32_t pitch;  /* BYTES per line; may be larger than width*4 */
+    uint32_t bpp;    /* Bits per pixel (32 expected) */
+    /* Pixel = (r << red_shift) | (g << green_shift) | (b << blue_shift) */
     uint8_t red_shift, red_size;
     uint8_t green_shift, green_size;
     uint8_t blue_shift, blue_size;
@@ -48,12 +48,12 @@ struct framebuffer_info {
 };
 
 struct boot_info {
-    uint64_t magic;                 /* ofset  0 */
-    uint32_t version;               /* ofset  8 */
-    uint32_t reserved;              /* ofset 12 */
-    struct framebuffer_info fb;     /* ofset 16 (40 bayt) */
-    uint64_t mem_region_count;      /* ofset 56 */
-    struct mem_region mem_map[];    /* ofset 64 */
+    uint64_t magic;                 /* offset  0 */
+    uint32_t version;               /* offset  8 */
+    uint32_t reserved;              /* offset 12 */
+    struct framebuffer_info fb;     /* offset 16 (40 bytes) */
+    uint64_t mem_region_count;      /* offset 56 */
+    struct mem_region mem_map[];    /* offset 64 */
 };
 
 #endif

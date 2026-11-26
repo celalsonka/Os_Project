@@ -1,18 +1,19 @@
 /*
- * duzenle.c — Satır tabanlı metin editörü: "duzenle <dosya>".
+ * edit.c — A line editor: "edit <file>". Modelled on the classic Unix "ed".
  *
- * Dosya bütün olarak okunur, satırlara bölünür, düzenlenir ve bütün olarak yazılır
- * (file_read / file_write). Satırlar sabit boyutlu bir dizide durur: programlarda heap
- * yok, ekleme/silme satırları kaydırmaktır (memmove). Fikir: Unix'in "ed" editörü.
+ * The file is read whole, split into lines, edited, and written back whole (file_read /
+ * file_write). Lines live in a fixed-size array (programs have no heap); inserting and
+ * deleting a line is moving the lines below it (memmove).
  *
- *   l        listele              e [n]  n. satırdan önce ekle (yoksa sona); "." bitirir
- *   d <n>    n. satırı değiştir    s <n>  n. satırı sil
- *   k        kaydet               c      çık  (c! kaydetmeden çık)      y  yardım
+ *   p          print all lines (numbered)     i [n]  insert before line n (default: at the end)
+ *   c <n>      change line n                  d <n>  delete line n
+ *   w          write the file                 q      quit  (q! quits without saving)
+ * In insert mode a line containing only "." ends the input.
  */
 #include "ulib.h"
 
-#define MAX_LINES 200
-#define LINE_LEN  120
+#define MAX_LINES 400
+#define LINE_LEN  128
 
 static char lines[MAX_LINES][LINE_LEN];
 static int line_count;
@@ -23,7 +24,7 @@ static void load(const char *name)
 {
     long size = file_read(name, file, sizeof(file) - 1);
     if (FAILED(size)) {
-        print("Yeni dosya: ");
+        print("New file: ");
         print(name);
         print("\n");
         return;
@@ -33,14 +34,14 @@ static void load(const char *name)
         if (file[i] == '\n') {
             line_count++;
             column = 0;
-        } else if (column < LINE_LEN - 1) {     /* Uzun satır kesilir */
+        } else if (column < LINE_LEN - 1) {     /* Over-long lines are cut */
             lines[line_count][column++] = file[i];
         }
     }
-    if (column > 0 && line_count < MAX_LINES)   /* Son satırın sonunda '\n' yoksa */
+    if (column > 0 && line_count < MAX_LINES)   /* Last line without a final '\n' */
         line_count++;
     print_number(line_count);
-    print(" satır okundu\n");
+    print(" lines\n");
 }
 
 static void save(const char *name)
@@ -53,16 +54,16 @@ static void save(const char *name)
         file[size++] = '\n';
     }
     if (FAILED(file_write(name, file, size))) {
-        print("Kaydedilemedi (disk dolu ya da kullanıcı diski yok)\n");
+        print("Cannot write (bad 8.3 name, disk full, or no user disk)\n");
         return;
     }
     modified = false;
-    print("Kaydedildi: ");
+    print("Written: ");
     print_number((long)size);
-    print(" bayt\n");
+    print(" bytes\n");
 }
 
-static void list(void)
+static void print_lines(void)
 {
     for (int i = 0; i < line_count; i++) {
         print_number(i + 1);
@@ -72,17 +73,17 @@ static void list(void)
     }
 }
 
-/* "." yazılana kadar okunan satırları at'tan önceye ekler. */
+/* Inserts the lines read until "." before line index at. */
 static void insert(int at)
 {
     char line[LINE_LEN];
-    print("(bitirmek için tek başına . yazın)\n");
+    print("(end with a line containing only .)\n");
     for (;;) {
         read_line(line, sizeof(line));
         if (strcmp(line, ".") == 0)
             return;
         if (line_count == MAX_LINES) {
-            print("Satır sınırı doldu\n");
+            print("Too many lines\n");
             return;
         }
         memmove(lines[at + 1], lines[at], (size_t)(line_count - at) * LINE_LEN);
@@ -93,7 +94,7 @@ static void insert(int at)
     }
 }
 
-/* "x 12" biçimindeki komutun sayısını okur; geçerli satır no değilse -1. */
+/* Line number argument of a command such as "d 12"; -1 if it is not a valid line. */
 static int line_number(const char *s, int max)
 {
     long n;
@@ -106,47 +107,47 @@ int main(const char *arg)
 {
     char command[LINE_LEN];
     if (arg[0] == '\0') {
-        print("Kullanım: duzenle <dosya>\n");
+        print("Usage: edit <file>\n");
         return 1;
     }
     load(arg);
-    print("Komutlar için y yazın.\n");
+    print("Type h for help.\n");
     for (;;) {
-        print("duzenle> ");
+        print("edit> ");
         read_line(command, sizeof(command));
         char c = command[0];
         const char *rest = command + 1;
-        if (c == 'l' && !*rest) {
-            list();
-        } else if (c == 'e') {
+        if (c == 'p' && !*rest) {
+            print_lines();
+        } else if (c == 'i') {
             int at = *rest ? line_number(rest, line_count + 1) : line_count;
             if (at < 0)
-                print("Geçersiz satır numarası\n");
+                print("Bad line number\n");
             else
                 insert(at);
-        } else if (c == 'd' || c == 's') {
+        } else if (c == 'c' || c == 'd') {
             int n = line_number(rest, line_count);
             if (n < 0) {
-                print("Geçersiz satır numarası\n");
-            } else if (c == 's') {
+                print("Bad line number\n");
+            } else if (c == 'd') {
                 memmove(lines[n], lines[n + 1], (size_t)(line_count - n - 1) * LINE_LEN);
                 line_count--;
                 modified = true;
             } else {
-                print("Eski: ");
+                print("Old: ");
                 print(lines[n]);
-                print("\nYeni: ");
+                print("\nNew: ");
                 read_line(lines[n], LINE_LEN);
                 modified = true;
             }
-        } else if (c == 'k' && !*rest) {
+        } else if (c == 'w' && !*rest) {
             save(arg);
-        } else if (c == 'c' && (!*rest || strcmp(rest, "!") == 0)) {
+        } else if (c == 'q' && (!*rest || strcmp(rest, "!") == 0)) {
             if (!modified || *rest)
                 return 0;
-            print("Kaydedilmemiş değişiklik var: kaydetmek için k, atmak için c!\n");
-        } else if (c == 'y' || c) {
-            print("l listele | e [n] ekle | d <n> değiştir | s <n> sil | k kaydet | c çık\n");
+            print("Unsaved changes: w to write, q! to quit anyway\n");
+        } else if (c) {
+            print("p print | i [n] insert | c <n> change | d <n> delete | w write | q quit\n");
         }
     }
 }

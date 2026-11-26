@@ -1,26 +1,26 @@
-; stage2.asm — İkinci aşama yükleyici. 0x7E00'de, 16-bit real mode'da başlar.
+; stage2.asm — The second-stage loader. Starts at 0x7E00 in 16-bit real mode.
 ;
-; Görevi: bilgi topla, 64-bit moda geç, kernel'e devret.
-;   [real mode]      CPU 64-bit mi? · A20'yi aç · bellek haritası (E820) · grafik modu (VBE)
-;   [protected mode] kernel'i 0x10000'den 1 MiB'a taşı · sayfa tablolarını kur
-;   [long mode]      RDI = boot_info, 0x100000'a atla
-; BIOS servisleri (INT xx) yalnızca real mode'da çalışır; bu yüzden bilgi önce toplanır.
-; Toplanan bilgi 0x9000'deki boot_info yapısına yazılır (include/boot_info.h).
+; Its job: collect information, switch to 64-bit mode, hand over to the kernel.
+;   [real mode]      64-bit CPU? · enable A20 · memory map (E820) · graphics mode (VBE)
+;   [protected mode] move the kernel from 0x10000 to 1 MiB · build page tables
+;   [long mode]      RDI = boot_info, jump to 0x100000
+; BIOS services (INT xx) only work in real mode, so the information is collected first.
+; It is written into the boot_info structure at 0x9000 (include/boot_info.h).
 
 bits 16
 org 0x7E00
 
-; ---- Bellek yerleşimi (alt 1 MiB, bkz. Sistem_Yapısı.md) ----
+; ---- Memory layout (low 1 MiB) ----
 BOOT_INFO       equ 0x9000
-PML4            equ 0x1000      ; Sayfa tabloları: PML4, PDPT ve 4 adet PD (0x1000-0x6FFF)
+PML4            equ 0x1000      ; Page tables: PML4, PDPT and 4 PDs (0x1000-0x6FFF)
 PDPT            equ 0x2000
 PD              equ 0x3000
-VBE_CTRL_INFO   equ 0xA000      ; VBE'nin dolduracağı geçici tamponlar
+VBE_CTRL_INFO   equ 0xA000      ; Temporary buffers filled in by VBE
 VBE_MODE_INFO   equ 0xA200
-KERNEL_LOAD     equ 0x10000     ; Stage 1'in kernel'i okuduğu yer
-KERNEL_ADDR     equ 0x100000    ; Kernel'in çalışacağı yer (1 MiB)
+KERNEL_LOAD     equ 0x10000     ; Where Stage 1 read the kernel to
+KERNEL_ADDR     equ 0x100000    ; Where the kernel runs (1 MiB)
 
-; ---- boot_info alan ofsetleri (include/boot_info.h ile aynı olmalı) ----
+; ---- boot_info field offsets (must match include/boot_info.h) ----
 BI_MAGIC        equ 0
 BI_VERSION      equ 8
 BI_FB_BASE      equ 16
@@ -29,17 +29,17 @@ BI_FB_WIDTH     equ 32
 BI_FB_HEIGHT    equ 36
 BI_FB_PITCH     equ 40
 BI_FB_BPP       equ 44
-BI_FB_COLORS    equ 48          ; kırmızı/yeşil/mavi: (shift, size) çiftleri
+BI_FB_COLORS    equ 48          ; red/green/blue: (shift, size) pairs
 BI_MEM_COUNT    equ 56
 BI_MEM_MAP      equ 64
 E820_ENTRY_SIZE equ 24
-MAX_E820        equ 128         ; 128 * 24 bayt: 0x9040-0x9C3F
+MAX_E820        equ 128         ; 128 * 24 bytes: 0x9040-0x9C3F
 
-SCREEN_WIDTH    equ 1024        ; İstenen grafik modu: 1024x768, 32 bit/piksel
+SCREEN_WIDTH    equ 1024        ; The graphics mode we want: 1024x768, 32 bits/pixel
 SCREEN_HEIGHT   equ 768
 SCREEN_BPP      equ 32
 
-; GDT seçicileri (aşağıdaki gdt tablosundaki bayt ofsetleri)
+; GDT selectors (byte offsets into the gdt table below)
 CODE32_SEL      equ 0x08
 DATA_SEL        equ 0x10
 CODE64_SEL      equ 0x18
@@ -48,37 +48,37 @@ stage2:
     mov si, msg_hello
     call print
 
-    ; boot_info başlığını sıfırla, imza ve sürümü yaz.
+    ; Clear the boot_info header, write the signature and version.
     mov di, BOOT_INFO
     mov cx, BI_MEM_MAP
     xor al, al
     rep stosb
-    mov dword [BOOT_INFO + BI_MAGIC], 'BOOT'     ; NASM 'BOOT'u bayt sırasıyla yazar
+    mov dword [BOOT_INFO + BI_MAGIC], 'BOOT'     ; NASM stores 'BOOT' in byte order
     mov dword [BOOT_INFO + BI_MAGIC + 4], 'INFO'
     mov dword [BOOT_INFO + BI_VERSION], 1
 
     call check_long_mode
     call enable_a20
     call read_memory_map
-    call set_video_mode         ; En son: grafik moduna geçince BIOS yazısı görünmez
+    call set_video_mode         ; Last: once in graphics mode BIOS text is invisible
 
-    ; ---- Protected mode'a geçiş ----
-    ; GDT (Global Descriptor Table): bellek segmentlerini tarif eden tablo. Protected ve
-    ; long mode'da segment yazmaçları adres değil, bu tablodaki bir girdinin numarasını
-    ; (seçici) tutar. CR0.PE biti protected mode'u açar; ardından gelen far jump CS'yi
-    ; yeni bir seçiciyle yükler ve işlemci 32-bit kod çalıştırmaya başlar.
-    cli                         ; Kesmeler kernel kendi IDT'sini kurana kadar kapalı
+    ; ---- Switch to protected mode ----
+    ; GDT (Global Descriptor Table): the table describing memory segments. In protected and
+    ; long mode a segment register holds not an address but the number of an entry in this
+    ; table (a selector). The CR0.PE bit enables protected mode; the far jump after it loads
+    ; CS with a new selector and the CPU starts running 32-bit code.
+    cli                         ; Interrupts stay off until the kernel sets up its own IDT
     lgdt [gdt_descriptor]
     mov eax, cr0
     or eax, 1                   ; CR0.PE
     mov cr0, eax
     jmp CODE32_SEL:protected_mode
 
-; ======================= Real mode yordamları =======================
+; ======================= Real mode routines =======================
 
-; check_long_mode — CPU 64-bit (long mode) destekliyor mu? Desteklemiyorsa durur.
-; CPUID 0x80000001, EDX bit 29 = LM. Önce bu işlevin var olup olmadığına bakılır.
-; Bozulan: EAX, EBX, ECX, EDX
+; check_long_mode — Does the CPU support 64-bit (long) mode? Halts if not.
+; CPUID 0x80000001, EDX bit 29 = LM. First check that this function exists at all.
+; Clobbers: EAX, EBX, ECX, EDX
 check_long_mode:
     mov eax, 0x80000000
     cpuid
@@ -93,10 +93,10 @@ check_long_mode:
     mov si, msg_no_long_mode
     jmp fail
 
-; a20_on — A20 hattı açık mı? Çıktı: ZF = 0 açık, ZF = 1 kapalı. Bozulan: AX
-; A20: 8086 uyumluluğu için adresin 20. biti kapalı gelebilir; o zaman 1 MiB üstü
-; adresler başa "sarar" (0x100500 aslında 0x000500 olur). Test: iki adrese farklı
-; değer yaz, biri diğerini değiştirdiyse sarma var demektir.
+; a20_on — Is the A20 line enabled? Out: ZF = 0 enabled, ZF = 1 disabled. Clobbers: AX
+; A20: for 8086 compatibility address bit 20 may start disabled; then addresses above 1 MiB
+; "wrap around" (0x100500 is really 0x000500). Test: write different values to the two
+; addresses; if one changes the other, they wrap.
 a20_on:
     push ds
     push es
@@ -108,14 +108,14 @@ a20_on:
     not ax
     mov es, ax
     mov di, 0x0510              ; ES:DI = 0xFFFF:0x0510 = 0x100500
-    mov al, [ds:si]             ; Eski değerleri sakla
+    mov al, [ds:si]             ; Keep the old values
     mov ah, [es:di]
     push ax
     mov byte [ds:si], 0x00
     mov byte [es:di], 0xFF
-    cmp byte [ds:si], 0xFF      ; Eşitse sarma var -> A20 kapalı (ZF = 1)
+    cmp byte [ds:si], 0xFF      ; Equal: they wrap -> A20 disabled (ZF = 1)
     pop ax
-    mov [ds:si], al             ; Geri yükle (mov bayrakları değiştirmez)
+    mov [ds:si], al             ; Restore (mov does not change the flags)
     mov [es:di], ah
     pop di
     pop si
@@ -123,18 +123,18 @@ a20_on:
     pop ds
     ret
 
-; enable_a20 — A20'yi açar; önce BIOS ile, olmazsa "Fast A20" portuyla dener.
-; Kaynak: OSDev "A20 Line". (8042 klavye denetleyicisi yöntemi bilinçli olarak yok.)
+; enable_a20 — Enables A20; tries the BIOS first, then the "Fast A20" port.
+; Source: OSDev "A20 Line". (The 8042 keyboard controller method is left out on purpose.)
 enable_a20:
     call a20_on
     jnz .ok
-    mov ax, 0x2401              ; BIOS: A20'yi aç
+    mov ax, 0x2401              ; BIOS: enable A20
     int 0x15
     call a20_on
     jnz .ok
-    in al, 0x92                 ; Fast A20: sistem kontrol portu
+    in al, 0x92                 ; Fast A20: the system control port
     or al, 0x02                 ; bit 1 = A20
-    and al, 0xFE                ; bit 0 makineyi sıfırlar; 0 kalmalı
+    and al, 0xFE                ; bit 0 resets the machine; it must stay 0
     out 0x92, al
     call a20_on
     jnz .ok
@@ -143,24 +143,24 @@ enable_a20:
 .ok:
     ret
 
-; read_memory_map — BIOS'tan fiziksel bellek haritasını alır (INT 15h, EAX=E820).
-; Her çağrı bir bölge (24 bayt) döndürür; EBX bir sonrakinin işaretidir, 0 ise bitti.
-; Girdiler boot_info.mem_map[]'e olduğu gibi yazılır; sıralama/birleştirme kernel'in işi.
-; Kaynak: OSDev "Detecting Memory (x86)". Bozulan: EAX, EBX, ECX, EDX, DI, BP
+; read_memory_map — Gets the physical memory map from the BIOS (INT 15h, EAX=E820).
+; Each call returns one region (24 bytes); EBX marks the next one, 0 means done.
+; Entries are stored in boot_info.mem_map[] as they are; sorting/merging is the kernel's job.
+; Source: OSDev "Detecting Memory (x86)". Clobbers: EAX, EBX, ECX, EDX, DI, BP
 read_memory_map:
     mov di, BOOT_INFO + BI_MEM_MAP
     xor ebx, ebx
-    xor bp, bp                  ; Girdi sayısı
+    xor bp, bp                  ; Number of entries
 .next:
     mov eax, 0xE820
-    mov edx, 'PAMS'             ; "SMAP" imzası (EDX = 0x534D4150)
+    mov edx, 'PAMS'             ; The "SMAP" signature (EDX = 0x534D4150)
     mov ecx, E820_ENTRY_SIZE
-    mov dword [di + 20], 1      ; BIOS yalnızca 20 bayt yazarsa ek öznitelik "geçerli" kalsın
+    mov dword [di + 20], 1      ; If the BIOS writes only 20 bytes, keep the attributes "valid"
     int 0x15
-    jc .end                     ; CF = 1: liste bitti
+    jc .end                     ; CF = 1: end of the list
     cmp eax, 'PAMS'
     jne .error
-    mov eax, [di + 8]           ; Uzunluğu 0 olan girdiyi atla
+    mov eax, [di + 8]           ; Skip entries of length 0
     or eax, [di + 12]
     jz .skip
     inc bp
@@ -179,19 +179,20 @@ read_memory_map:
     mov si, msg_no_e820
     jmp fail
 
-; set_video_mode — VBE ile SCREEN_WIDTH x SCREEN_HEIGHT x 32 bit modunu bulup açar,
-; framebuffer bilgisini boot_info.fb'ye yazar. Bulamazsa fb sıfır kalır (kernel yalnızca
-; seri portu kullanır). VBE: BIOS'un grafik kartı arayüzü. 4F00h mod listesini, 4F01h bir
-; modun ayrıntısını verir, 4F02h modu açar. Kaynak: OSDev "VESA Video Modes".
+; set_video_mode — Finds and sets the SCREEN_WIDTH x SCREEN_HEIGHT x 32-bit mode with VBE
+; and writes the framebuffer information into boot_info.fb. If there is none, fb stays zero
+; (the kernel then uses the serial port only). VBE: the BIOS interface of the graphics card.
+; 4F00h gives the list of modes, 4F01h the details of one mode, 4F02h sets a mode.
+; Source: OSDev "VESA Video Modes".
 set_video_mode:
-    mov dword [VBE_CTRL_INFO], 'VBE2'   ; VBE 2.0+ bilgisi istiyoruz
+    mov dword [VBE_CTRL_INFO], 'VBE2'   ; We want VBE 2.0+ information
     mov di, VBE_CTRL_INFO
     mov ax, 0x4F00
     int 0x10
-    cmp ax, 0x004F              ; 0x004F = "destekleniyor ve başarılı"
+    cmp ax, 0x004F              ; 0x004F = "supported and successful"
     jne .not_found
-    mov si, [VBE_CTRL_INFO + 14] ; Mod listesi: far işaretçi (offset, segment);
-    mov ax, [VBE_CTRL_INFO + 16] ; liste 0xFFFF ile biter
+    mov si, [VBE_CTRL_INFO + 14] ; Mode list: a far pointer (offset, segment);
+    mov ax, [VBE_CTRL_INFO + 16] ; the list ends with 0xFFFF
     mov fs, ax
 .next_mode:
     mov cx, [fs:si]
@@ -200,13 +201,13 @@ set_video_mode:
     je .not_found
     mov [mode], cx
     push si
-    mov ax, 0x4F01              ; CX = mod, ES:DI = 256 baytlık ModeInfoBlock
+    mov ax, 0x4F01              ; CX = mode, ES:DI = 256-byte ModeInfoBlock
     mov di, VBE_MODE_INFO
     int 0x10
     pop si
     cmp ax, 0x004F
     jne .next_mode
-    ; Öznitelik bitleri: 0 = destekleniyor, 4 = grafik, 7 = doğrusal framebuffer
+    ; Attribute bits: 0 = supported, 4 = graphics, 7 = linear framebuffer
     mov ax, [VBE_MODE_INFO]
     and ax, 0x91
     cmp ax, 0x91
@@ -217,36 +218,36 @@ set_video_mode:
     jne .next_mode
     cmp byte [VBE_MODE_INFO + 25], SCREEN_BPP
     jne .next_mode
-    cmp byte [VBE_MODE_INFO + 27], 6    ; Bellek modeli 6 = doğrudan renk (RGB)
+    cmp byte [VBE_MODE_INFO + 27], 6    ; Memory model 6 = direct colour (RGB)
     jne .next_mode
 
     mov bx, [mode]
-    or bx, 0x4000               ; bit 14: doğrusal framebuffer ile aç
+    or bx, 0x4000               ; bit 14: set the mode with the linear framebuffer
     mov ax, 0x4F02
     int 0x10
     cmp ax, 0x004F
     jne .not_found
 
     ; ModeInfoBlock -> boot_info.fb
-    mov eax, [VBE_MODE_INFO + 40]       ; Framebuffer fiziksel adresi
+    mov eax, [VBE_MODE_INFO + 40]       ; Physical address of the framebuffer
     mov [BOOT_INFO + BI_FB_BASE], eax
     movzx eax, word [VBE_MODE_INFO + 18]
     mov [BOOT_INFO + BI_FB_WIDTH], eax
     movzx eax, word [VBE_MODE_INFO + 20]
     mov [BOOT_INFO + BI_FB_HEIGHT], eax
-    movzx edx, word [VBE_MODE_INFO + 16] ; Satır başına bayt (pitch)
+    movzx edx, word [VBE_MODE_INFO + 16] ; Bytes per line (pitch)
     mov [BOOT_INFO + BI_FB_PITCH], edx
-    mul edx                             ; EAX = yükseklik * pitch
+    mul edx                             ; EAX = height * pitch
     mov [BOOT_INFO + BI_FB_SIZE], eax
     mov dword [BOOT_INFO + BI_FB_BPP], SCREEN_BPP
-    ; Renk konumları: VBE'de (boyut, konum) sırası var, boot_info'da (shift, size).
-    mov ax, [VBE_MODE_INFO + 31]        ; kırmızı
+    ; Colour positions: VBE stores (size, position), boot_info (shift, size).
+    mov ax, [VBE_MODE_INFO + 31]        ; red
     xchg al, ah
     mov [BOOT_INFO + BI_FB_COLORS], ax
-    mov ax, [VBE_MODE_INFO + 33]        ; yeşil
+    mov ax, [VBE_MODE_INFO + 33]        ; green
     xchg al, ah
     mov [BOOT_INFO + BI_FB_COLORS + 2], ax
-    mov ax, [VBE_MODE_INFO + 35]        ; mavi
+    mov ax, [VBE_MODE_INFO + 35]        ; blue
     xchg al, ah
     mov [BOOT_INFO + BI_FB_COLORS + 4], ax
     ret
@@ -255,7 +256,7 @@ set_video_mode:
     call print
     ret
 
-; print — DS:SI'deki sıfır sonlu metni BIOS ile yazar. Bozulan: AX, BX, SI
+; print — Prints the zero-terminated text at DS:SI with the BIOS. Clobbers: AX, BX, SI
 print:
     lodsb
     test al, al
@@ -267,7 +268,7 @@ print:
 .done:
     ret
 
-; fail — SI'deki hata mesajını yazar ve işlemciyi durdurur.
+; fail — Prints the error message at SI and halts the CPU.
 fail:
     call print
 .halt:
@@ -277,24 +278,24 @@ fail:
 
 mode                dw 0
 msg_hello           db "S2 ", 0
-msg_no_long_mode    db "CPU 64-bit degil", 0
-msg_no_a20          db "A20 acilamadi", 0
-msg_no_e820         db "Bellek haritasi alinamadi", 0
-msg_no_vbe          db "Grafik modu yok ", 0
+msg_no_long_mode    db "This CPU is not 64-bit", 0
+msg_no_a20          db "Cannot enable A20", 0
+msg_no_e820         db "No memory map", 0
+msg_no_vbe          db "No graphics mode ", 0
 
 ; ======================= GDT =======================
-; Düz bellek: her segment 0'dan başlar, 4 GiB uzunluğundadır. Long mode'da taban ve
-; sınır zaten yok sayılır; önemli olan erişim baytı (9A = kod, 92 = veri) ve bayrak
-; dörtlüsü (C = 32-bit, A = 64-bit: L biti 1, D biti 0). Kaynak: OSDev "GDT".
+; Flat memory: every segment starts at 0 and is 4 GiB long. In long mode base and limit
+; are ignored anyway; what matters is the access byte (9A = code, 92 = data) and the flags
+; nibble (C = 32-bit, A = 64-bit: L bit 1, D bit 0). Source: OSDev "GDT".
 align 8
 gdt:
-    dq 0                        ; 0x00: boş girdi (işlemci şart koşar)
-    dq 0x00CF9A000000FFFF       ; 0x08: 32-bit kod
-    dq 0x00CF92000000FFFF       ; 0x10: veri
-    dq 0x00AF9A000000FFFF       ; 0x18: 64-bit kod
+    dq 0                        ; 0x00: null entry (required by the CPU)
+    dq 0x00CF9A000000FFFF       ; 0x08: 32-bit code
+    dq 0x00CF92000000FFFF       ; 0x10: data
+    dq 0x00AF9A000000FFFF       ; 0x18: 64-bit code
 gdt_descriptor:
-    dw gdt_descriptor - gdt - 1 ; Tablo boyutu - 1
-    dd gdt                      ; Tablo adresi
+    dw gdt_descriptor - gdt - 1 ; Table size - 1
+    dd gdt                      ; Table address
 
 ; ======================= Protected mode (32-bit) =======================
 bits 32
@@ -307,26 +308,26 @@ protected_mode:
     mov ss, ax
     mov esp, 0x7C00
 
-    ; Kernel'i 1 MiB'a taşı. Real mode'da 1 MiB üstüne erişilemediği, protected
-    ; mode'da da BIOS ile disk okunamadığı için iki adımda yapılıyor.
+    ; Move the kernel to 1 MiB. Done in two steps because real mode cannot reach above
+    ; 1 MiB and protected mode cannot use the BIOS to read the disk.
     mov esi, KERNEL_LOAD
     mov edi, KERNEL_ADDR
     mov ecx, KERNEL_SECTORS * 512 / 4
     rep movsd
 
-    ; ---- Sayfa tabloları: ilk 4 GiB birebir (sanal adres = fiziksel adres) ----
-    ; Long mode sayfalama olmadan çalışmaz. 4 seviyeli yapının en alt seviyesini
-    ; 2 MiB'lık "büyük sayfalar"la bitiriyoruz: PML4[0] -> PDPT[0..3] -> 4 PD x 512 girdi.
-    ; Her tablo 4 KiB'dır (512 girdi x 8 bayt). Kaynak: OSDev "Setting Up Long Mode".
-    mov edi, PML4               ; 6 tabloyu sıfırla
+    ; ---- Page tables: the first 4 GiB identity mapped (virtual = physical) ----
+    ; Long mode does not work without paging. The 4-level structure ends here at the third
+    ; level with 2 MiB "large pages": PML4[0] -> PDPT[0..3] -> 4 PDs x 512 entries.
+    ; Each table is 4 KiB (512 entries x 8 bytes). Source: OSDev "Setting Up Long Mode".
+    mov edi, PML4               ; Clear the 6 tables
     xor eax, eax
     mov ecx, 6 * 4096 / 4
     rep stosd
 
-    PAGE_PRESENT_RW equ 0x03    ; Girdi bayrakları: var (bit 0) + yazılabilir (bit 1)
-    PAGE_HUGE       equ 0x80    ; PD girdisinde bit 7: 2 MiB sayfa
+    PAGE_PRESENT_RW equ 0x03    ; Entry flags: present (bit 0) + writable (bit 1)
+    PAGE_HUGE       equ 0x80    ; Bit 7 in a PD entry: 2 MiB page
     mov dword [PML4], PDPT | PAGE_PRESENT_RW
-    mov edi, PDPT               ; PDPT[i] -> PD + i * 4 KiB (her biri 1 GiB'ı kapsar)
+    mov edi, PDPT               ; PDPT[i] -> PD + i * 4 KiB (each covers 1 GiB)
     mov eax, PD | PAGE_PRESENT_RW
     mov ecx, 4
 .fill_pdpt:
@@ -334,7 +335,7 @@ protected_mode:
     add eax, 0x1000
     add edi, 8
     loop .fill_pdpt
-    mov edi, PD                 ; 4 * 512 = 2048 girdi x 2 MiB = 4 GiB
+    mov edi, PD                 ; 4 * 512 = 2048 entries x 2 MiB = 4 GiB
     mov eax, PAGE_PRESENT_RW | PAGE_HUGE
     mov ecx, 2048
 .fill_pd:
@@ -343,20 +344,20 @@ protected_mode:
     add edi, 8
     loop .fill_pd
 
-    ; ---- Long mode'a geçiş (sıra önemli) ----
+    ; ---- Switch to long mode (the order matters) ----
     mov eax, cr4
-    or eax, 1 << 5              ; CR4.PAE: 64-bit sayfa tablosu biçimi
+    or eax, 1 << 5              ; CR4.PAE: 64-bit page table format
     mov cr4, eax
     mov eax, PML4
-    mov cr3, eax                ; CR3: en üst sayfa tablosunun adresi
-    mov ecx, 0xC0000080         ; IA32_EFER MSR'ı
+    mov cr3, eax                ; CR3: address of the top-level page table
+    mov ecx, 0xC0000080         ; The IA32_EFER MSR
     rdmsr
-    or eax, 1 << 8              ; EFER.LME: long mode'u etkinleştir
+    or eax, 1 << 8              ; EFER.LME: enable long mode
     wrmsr
     mov eax, cr0
-    or eax, 1 << 31             ; CR0.PG: sayfalama açılınca long mode devreye girer
+    or eax, 1 << 31             ; CR0.PG: turning paging on activates long mode
     mov cr0, eax
-    jmp CODE64_SEL:long_mode    ; 64-bit kod seçicisiyle tam 64-bit moda geç
+    jmp CODE64_SEL:long_mode    ; A 64-bit code selector enters full 64-bit mode
 
 ; ======================= Long mode (64-bit) =======================
 bits 64
@@ -368,9 +369,9 @@ long_mode:
     xor ax, ax
     mov fs, ax
     mov gs, ax
-    mov edi, BOOT_INFO          ; System V çağrı kuralı: ilk argüman RDI'da
+    mov edi, BOOT_INFO          ; System V calling convention: first argument in RDI
     mov rax, KERNEL_ADDR
-    jmp rax                     ; Kernel'in _start'ı; geri dönüş yok
+    jmp rax                     ; The kernel's _start; no way back
 
-; Ayrılan sektörlere tamamla; Stage 2 sığmazsa NASM hata verir (STAGE2_SECTORS'u artır).
+; Pad to the reserved sectors; NASM fails if Stage 2 does not fit (raise STAGE2_SECTORS).
 times STAGE2_SECTORS * 512 - ($ - $$) db 0

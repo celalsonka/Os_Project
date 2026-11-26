@@ -1,9 +1,12 @@
 /*
- * user.ld — Kullanıcı programlarının yerleşimi.
+ * user.ld — Layout of user programs built with the host gcc.
  *
- * Programlar USER_SPACE_BASE'e (512 GiB, kernel/include/arch.h) bağlanır ve düz binary
- * olarak diske konur. .bss (ilk değersiz değişkenler) dosyaya girmez: çekirdek imajın
- * arkasına PROGRAM_BSS_MAX kadar sıfırlanmış bellek eşler (kernel/process.c).
+ * Programs are linked at USER_SPACE_BASE (512 GiB) and stored as flat images that start
+ * with the executable header of include/exe.h; the kernel jumps to the byte right after it.
+ * The header is placed inside .text, directly before _start: as separate sections the
+ * alignment of .text (gcc may ask for 64 bytes) could insert padding between them.
+ * .bss is not stored in the file: the header tells the kernel how much memory to map, and
+ * fresh pages are zero.
  */
 OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(_start)
@@ -11,10 +14,16 @@ ENTRY(_start)
 SECTIONS
 {
     . = 0x8000000000;
-    .text   : { *(.text.entry) *(.text .text.*) }
+    .text : {
+        LONG(0x31455845)                        /* EXE_MAGIC "EXE1" */
+        LONG(0)
+        QUAD(__memory_end - 0x8000000000)       /* memory_size */
+        *(.text.entry)                          /* _start, at offset 16 */
+        *(.text .text.*)
+    }
     .rodata : { *(.rodata .rodata.*) }
     .data   : { *(.data .data.*) *(.got .got.*) }
     .bss (NOLOAD) : { *(.bss .bss.*) *(COMMON) }
-    ASSERT(SIZEOF(.bss) <= 256K, ".bss PROGRAM_BSS_MAX'i (include/syscall.h) asiyor")
+    __memory_end = .;
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }
 }

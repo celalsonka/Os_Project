@@ -1,11 +1,11 @@
 /*
- * idt.c — IDT (Interrupt Descriptor Table) ve kesme dağıtıcısı.
+ * idt.c — The IDT (Interrupt Descriptor Table) and the interrupt dispatcher.
  *
- * IDT, 256 kesme vektörünün her biri için "bu kesme gelince nereye atlanacak" bilgisini
- * tutar. Vektör 0-31 işlemci istisnaları (sıfıra bölme, sayfa hatası...), 32-47 PIC'ten
- * gelen donanım kesmeleri (irq.c), 0x80 sistem çağrısıdır. Hepsi isr.asm'deki ortak
- * koddan interrupt_dispatch'e gelir.
- * Kaynak: Intel SDM Cilt 3A, Bölüm 6; OSDev "Interrupt Descriptor Table", "Exceptions".
+ * For each of the 256 interrupt vectors the IDT says where to jump when it arrives.
+ * Vectors 0-31 are CPU exceptions (divide by zero, page fault ...), 32-47 hardware
+ * interrupts from the PIC (irq.c), 0x80 the system call. All of them reach
+ * interrupt_dispatch through the common code in isr.asm.
+ * Sources: Intel SDM vol. 3A, chapter 6; OSDev "Interrupt Descriptor Table", "Exceptions".
  */
 #include "arch.h"
 #include "kprintf.h"
@@ -18,13 +18,13 @@
 #define VECTOR_IRQ_LAST     47
 #define VECTOR_SYSCALL      0x80
 
-#define GATE_INTERRUPT 0x8E     /* P=1, DPL=0, tür 0xE: kesme kapısı (girişte IF=0 olur) */
-#define GATE_DPL3      0x60     /* Halka 3'teki "int" komutu bu kapıyı çağırabilir */
+#define GATE_INTERRUPT 0x8E     /* P=1, DPL=0, type 0xE: interrupt gate (IF is cleared on entry) */
+#define GATE_DPL3      0x60     /* The "int" instruction in ring 3 may use this gate */
 
 struct idt_entry {
     uint16_t offset_low;
-    uint16_t selector;          /* Atlanacak kod segmenti: 64-bit çekirdek kodu */
-    uint8_t ist;                /* 0 değilse TSS.ist[n-1] yığınına geç */
+    uint16_t selector;          /* Code segment to jump to: 64-bit kernel code */
+    uint8_t ist;                /* If not 0, switch to the stack TSS.ist[n-1] */
     uint8_t flags;
     uint16_t offset_mid;
     uint32_t offset_high;
@@ -35,11 +35,11 @@ static struct idt_entry idt[256];
 extern const uint64_t isr_table[256];
 
 static const char *const exception_names[32] = {
-    "#DE Sifira bolme", "#DB Hata ayiklama", "NMI", "#BP Kesme noktasi", "#OF Tasma",
-    "#BR Sinir asimi", "#UD Gecersiz komut", "#NM FPU yok", "#DF Cift hata", 0,
-    "#TS Gecersiz TSS", "#NP Segment yok", "#SS Yigin hatasi", "#GP Genel koruma hatasi",
-    "#PF Sayfa hatasi", 0, "#MF x87 hatasi", "#AC Hizalama hatasi", "#MC Makine denetimi",
-    "#XM SIMD hatasi", "#VE Sanallastirma", "#CP Denetim akisi",
+    "#DE Divide error", "#DB Debug", "NMI", "#BP Breakpoint", "#OF Overflow",
+    "#BR Bound range exceeded", "#UD Invalid opcode", "#NM No FPU", "#DF Double fault", 0,
+    "#TS Invalid TSS", "#NP Segment not present", "#SS Stack fault", "#GP General protection",
+    "#PF Page fault", 0, "#MF x87 error", "#AC Alignment check", "#MC Machine check",
+    "#XM SIMD error", "#VE Virtualization", "#CP Control protection",
 };
 
 void idt_init(void)
@@ -73,22 +73,22 @@ static void dump_registers(const struct regs *r)
 
 static void handle_exception(struct regs *r)
 {
-    const char *name = exception_names[r->vector] ? exception_names[r->vector] : "Ayrilmis istisna";
-    bool from_user = (r->cs & 3) == 3;  /* Kesilen kodun halkası, CS'nin alt iki bitinde */
+    const char *name = exception_names[r->vector] ? exception_names[r->vector] : "Reserved exception";
+    bool from_user = (r->cs & 3) == 3;  /* The ring of the interrupted code: low two bits of CS */
 
-    kprintf("\n%s: %s, hata kodu 0x%lx, RIP 0x%lx", from_user ? "Program hatasi" : "ISTISNA",
+    kprintf("\n%s: %s, error code 0x%lx, RIP 0x%lx", from_user ? "Program fault" : "EXCEPTION",
             name, r->error, r->rip);
-    if (r->vector == VECTOR_PAGE_FAULT)  /* CR2 = erişilmeye çalışılan adres */
-        kprintf(", adres 0x%lx", read_cr2());
+    if (r->vector == VECTOR_PAGE_FAULT)  /* CR2 = the address that was accessed */
+        kprintf(", address 0x%lx", read_cr2());
     kprintf("\n");
 
-    if (from_user)                      /* Hatalı olan program: yalnızca onu sonlandır */
+    if (from_user)                      /* The program is at fault: end only that program */
         kernel_user_fault();
     dump_registers(r);
-    panic("cekirdekte islemci istisnasi");
+    panic("CPU exception in the kernel");
 }
 
-void interrupt_dispatch(struct regs *r);    /* isr.asm çağırır */
+void interrupt_dispatch(struct regs *r);    /* Called from isr.asm */
 
 void interrupt_dispatch(struct regs *r)
 {
@@ -96,6 +96,6 @@ void interrupt_dispatch(struct regs *r)
         handle_exception(r);
     else if (r->vector <= VECTOR_IRQ_LAST)
         irq_handle((int)(r->vector - VECTOR_IRQ_FIRST));
-    else if (r->vector == VECTOR_SYSCALL)   /* Numara RAX'ta, argümanlar RDI/RSI/RDX'te, sonuç RAX'a */
+    else if (r->vector == VECTOR_SYSCALL)   /* Number in RAX, arguments in RDI/RSI/RDX, result in RAX */
         r->rax = kernel_syscall(r->rax, r->rdi, r->rsi, r->rdx);
 }

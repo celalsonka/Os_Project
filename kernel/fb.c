@@ -1,13 +1,13 @@
 /*
- * fb.c — Framebuffer'a piksel düzeyinde çizim.
+ * fb.c — Pixel-level drawing on the framebuffer.
  *
- * Piksel (x, y)'nin adresi: base + y * pitch + x * 4. Pitch (satır başına bayt)
- * genişlik*4'ten büyük olabilir, bu yüzden satır adresi hep pitch ile hesaplanır.
- * Bootloader ilk 4 GiB'ı birebir eşlediği için fiziksel adres doğrudan kullanılabilir.
+ * The address of pixel (x, y) is base + y * pitch + x * 4. The pitch (bytes per line) may
+ * be larger than width*4, so line addresses are always computed with the pitch.
+ * The framebuffer is identity mapped, so its physical address can be used directly.
  */
 #include "fb.h"
 
-static struct framebuffer_info fb;     /* base == 0: framebuffer yok */
+static struct framebuffer_info fb;     /* base == 0: no framebuffer */
 
 bool fb_init(const struct framebuffer_info *info)
 {
@@ -33,7 +33,7 @@ static uint32_t *row(uint32_t y)
     return (uint32_t *)(uintptr_t)(fb.base + (uint64_t)y * fb.pitch);
 }
 
-/* Ekran dışına taşan çizimi reddet: yanlış bir adres belleği bozardı. */
+/* Refuse drawing outside the screen: a wrong address would corrupt memory. */
 static bool fits(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     return fb.base && x + w <= fb.width && y + h <= fb.height;
