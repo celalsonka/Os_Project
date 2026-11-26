@@ -1,143 +1,110 @@
-# UEFI OS — Sistem Yapısı
+# OS — Sistem Yapısı
 
-Sıfırdan yazılan, 64-bit bir işletim sistemi. Amaç öğrenmek:
-koddaki önemli satırlara **Türkçe açıklayıcı yorum** eklenir.
-Hazır bootloader/framework (GRUB, Limine, U-Boot, hazır OS iskeleti vb.) kullanılmaz.
+Sıfırdan yazılan 64-bit x86 işletim sistemi (bitirme projesi). Eski BIOS ile açılır; yükleyici, kernel ve
+kernel'in kütüphanesi tamamen bizim kodumuzdur. Önceki UEFI/gnu-efi sürümü `uefi-son` git etiketinde durur
+(yalnızca fikir için bakılır, kod taşınmaz; bu sürüm baştan ve daha sade yazılıyor).
 
-## Hedef platformlar
-Sistem iki ortamda çalışacak şekilde tasarlanır:
+## Hedef platform
+| Platform | Mimari | Durum |
+|---|---|---|
+| **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif |
+| Raspberry Pi | aarch64 | **Askıda** — model ve boot yöntemi kararlaştırılmadı; Pi'ye özgü kod yazılmaz |
 
-| Platform | Mimari | Amaç | Durum |
-|---|---|---|---|
-| **PC / QEMU** | x86_64, UEFI (OVMF) | Geliştirme, hızlı test, GDB ile debug | Aktif |
-| **Raspberry Pi** | aarch64 (ARMv8) | Gerçek donanımda çalıştırma | **Model ve boot yöntemi henüz kararlaştırılmadı** |
+## Durum
+**Her aşama bitince dur, özet ver; kullanıcı onayı olmadan sonraki aşamaya geçme.** Her aşama ayrı commit.
 
-- Pi modeli (3 / 4 / 5) ve Pi tarafındaki boot yöntemi (aarch64 UEFI firmware ile mi,
-  yoksa bare-metal `kernel8.img` ile mi) karar verildiğinde bu dosya güncellenecek.
-  O zamana kadar Pi'ye özgü kod yazılmaz; ama yazılan kod Pi'ye taşınabilir olacak
-  şekilde düzenlenir (aşağıdaki taşınabilirlik kuralları).
-- Pi kodu da önce QEMU'da (`qemu-system-aarch64`) test edilir, sonra gerçek karta geçilir.
+**Bölüm A — Açılış (bootloader, NASM)**
+- [ ] Aşama 1: Boot sektörü — BIOS bizi `0x7C00`'e yükler, ekrana yazı (INT 10h), boot imzası; `make`/`make run`/`make test` iskeleti
+- [ ] Aşama 2: Diskten okuma — Stage 1, INT 13h (LBA) ile Stage 2'yi okuyup ona atlar
+- [ ] Aşama 3: Bilgi toplama (real mode) — A20, E820 bellek haritası, VBE framebuffer → `boot_info` (`0x9000`)
+- [ ] Aşama 4: 64-bit'e geçiş — GDT, protected mode, sayfa tabloları (ilk 4 GiB), long mode; seriye `LM`
 
-## Proje planı
-- [x] Aşama 0: Hello World EFI uygulaması, QEMU+OVMF'de çalışır (x86_64)
-- [x] Aşama 1: UEFI memory map ve GOP framebuffer bilgisini alma (x86_64)
-- [x] Aşama 2: Kernel'i yükleme, ExitBootServices(), kontrolü kernel'e devretme (x86_64)
-- [x] Aşama 3: Freestanding C kernel ortamı (libc yok); ortak kod / mimariye özel kod ayrımı
-- [x] Aşama 4: Framebuffer üzerinden yazı yazma
-- [ ] Aşama 5: Kesmeler (x86_64: GDT/IDT · aarch64: exception vector table, GIC)
-- [ ] Aşama 6-7: Fiziksel bellek yöneticisi, heap
-- [ ] Aşama 8: Klavye girişi (x86_64: PS/2 · Pi: UART/USB — karara bağlı)
-- [ ] Aşama P: Raspberry Pi portu — model ve boot yöntemi kararından sonra planlanacak
+**Bölüm B — Kernel temeli (C)**
+- [ ] Aşama 5: İlk C kernel — `entry.asm`, linker script, düz binary 0x100000'a yüklenir; COM1 seri çıktı, `panic`
+- [ ] Aşama 6: Kendi küçük kütüphanemiz — `memset/memcpy/strlen...`, `kprintf`; `boot_info` ve bellek haritasını yazdır
+- [ ] Aşama 7: Ekran — framebuffer'a piksel/dikdörtgen, PSF font, yazı konsolu (satır sonu, kaydırma)
 
-**Her aşama bitince dur, özet ver ve kullanıcı onayı olmadan sonraki aşamaya geçme.**
+**Bölüm C — İşletim sistemi kavramları** (ayrıntı: `Os_docs/.../docs/04`)
+- [ ] Aşama 8: GDT, IDT, istisna işleyicileri
+- [ ] Aşama 9: PIC + zamanlayıcı (PIT) kesmeleri
+- [ ] Aşama 10: Fiziksel bellek yöneticisi
+- [ ] Aşama 11: Sanal bellek (kendi sayfa tablolarımız)
+- [ ] Aşama 12: Heap (`kmalloc`/`kfree`)
+- [ ] Aşama 13: Klavye (PS/2) ve basit komut satırı
+- [ ] Aşama 14+: Görevler/zamanlayıcı, kullanıcı modu ve sistem çağrıları, disk/dosya sistemi
 
-## Taşınabilirlik kuralları
-- Kernel'in çekirdek mantığı (bellek yöneticisi, heap, yazı çizimi, veri yapıları)
-  mimariden bağımsız C ile yazılır; `asm`, port I/O, özel register erişimi buraya girmez.
-- Mimariye özel her şey (giriş kodu, kesmeler, sayfa tabloları, port I/O, MMIO cihazları)
-  `arch/<mimari>/` altında, ortak bir arayüzün arkasında durur.
-- Bootloader kernel'e **platformdan bağımsız bir boot bilgi yapısı** verir
-  (memory map, framebuffer adresi/boyutu/pitch, varsa ACPI/DTB adresi).
-  Kernel firmware'e (UEFI vb.) doğrudan bağımlı olmaz.
-- Sabit genişlikli tipler (`uint64_t` vb.) kullanılır; `long` boyutuna, endian'a
-  veya x86'ya özgü davranışa güvenilmez.
-- Seri port çıktısı (x86_64: COM1 · aarch64: PL011 UART) her iki platformda
-  temel debug kanalıdır.
+Özellikler ihtiyaç doğunca eklenir: ör. UTF-8/Türkçe karakter, ANSI renkleri, `kprintf`'in geniş format desteği
+ancak gerçekten kullanılacakları aşamada ve kullanıcı isterse yazılır.
 
-## Hedeflenen klasör yapısı
-Kod büyüdükçe bu yapıya geçilir (Aşama 4 itibarıyla `boot/`, `include/`, `kernel/`, `arch/x86_64/` var):
+## Açılış akışı
 ```
-boot/uefi/          UEFI bootloader (x86_64: BOOTX64.EFI)
-include/            Bootloader ile kernel'in ortak başlıkları (boot_info.h)
-kernel/             Mimariden bağımsız kernel kodu
-kernel/include/     Kernel başlıkları (arch.h = mimari arayüzü, string.h, kprintf.h ...)
-kernel/lib/         libc yerine geçen kendi kütüphanemiz (string, kprintf, utf8)
-arch/x86_64/        x86_64'e özel kod (GDT, IDT, port I/O ...)
-arch/aarch64/       aarch64'e özel kod (exception vektörleri, UART ...)
-platform/rpi/       Raspberry Pi'ye özel kod (karar sonrası)
-build/<mimari>/     Derleme çıktıları, mimari başına ayrı
+BIOS → Stage 1 (0x7C00, 512 B, real mode): diskten Stage 2'yi ve kernel'i okur, Stage 2'ye atlar
+     → Stage 2 (0x7E00, real mode): CPU kontrolü, A20, E820, VBE   (BIOS servisleri yalnızca real mode'da var)
+               (protected mode): kernel'i 1 MiB'a kopyalar, GDT, sayfa tabloları
+               (long mode): PAE + EFER.LME + CR0.PG → RDI = 0x9000 (boot_info) → jmp 0x100000
+     → Kernel _start (arch/x86_64/entry.asm): .bss sıfırla, yığın kur → kernel_main(struct boot_info *)
 ```
-Makefile hedefi `ARCH` değişkeniyle seçilir (varsayılan `x86_64`), ör. `make ARCH=aarch64`.
-Mimariye özel derleme ayarları `arch/<mimari>/config.mk` içindedir (derleyici bayrakları,
-assembler, EFI dosya adı); yeni mimari = yeni config.mk + `arch.h` arayüzünün uygulaması.
+- **Disk:** ham imaj `build/os.img` = stage1 (sektör 0) + stage2 (sabit sayıda sektör) + `kernel.bin`; dosya sistemi yok.
+  Parça boyutları Makefile'dan `nasm -D...` ile verilir. İmaj en az 1 MiB'a tamamlanır (q35 + SeaBIOS küçük imajı okuyamıyor).
+- **Kernel:** ELF değil düz binary (`objcopy -O binary`), `0x100000`'a bağlı; `_start` imajın ilk baytı (`.text.entry`).
+  `kernel.elf` yalnızca GDB sembolleri için tutulur.
+
+## Bellek yerleşimi (açılışta, fiziksel)
+| Adres | İçerik |
+|---|---|
+| `0x0000–0x04FF` | IVT + BIOS veri alanı — dokunma |
+| `0x1000–0x6FFF` | Bootloader sayfa tabloları (kernel kendininkini kurana kadar) |
+| `0x7C00` / `0x7E00` | Stage 1 / Stage 2 (yığın `0x7C00`'den aşağı) |
+| `0x9000` | **`boot_info`** (+ E820 listesi) |
+| `0x10000–` | Kernel'in geçici yükleme tamponu (real mode'da 1 MiB üstüne doğrudan okunamaz) |
+| `0x9FC00–0xFFFFF` | EBDA, video belleği, BIOS ROM — dokunma |
+| `0x100000–` | **Kernel** |
+Fiziksel bellek yöneticisi alt 1 MiB'ın tamamını "kullanılmaz" sayar.
+
+## `boot_info` sözleşmesi (`include/boot_info.h`)
+Bootloader yazar, kernel okur; adres RDI'da. İçerik: `magic`, `version`, framebuffer (taban, boyut, genişlik,
+yükseklik, **pitch**, bpp, renk kaydırma/boyut), E820 bellek haritası (**ham**, sırasız/çakışık olabilir —
+sıralama/birleştirme kernel'in işi). Asm'deki `BI_*` ofsetleri ile C yapısı `_Static_assert` ile eşleştirilir;
+yapı değişirse `version` artar. Kernel BIOS'a veya firmware'e doğrudan bağımlı olmaz, yalnızca bu yapıyı bilir.
+
+## Klasör yapısı (kod geldikçe oluşur)
+```
+boot/            stage1.asm, stage2.asm
+include/         boot_info.h (bootloader ↔ kernel ortak)
+kernel/          mimariden bağımsız kernel kodu (+ kernel/include/, kernel/lib/)
+arch/x86_64/     x86_64'e özel: entry.asm, linker.ld, port I/O, seri port, ileride GDT/IDT
+Os_docs/         geçiş/planlama belgeleri ve referans uygulama (salt okunur kaynak)
+build/           derleme çıktıları (git'e girmez)
+```
+Tek mimari varken `ARCH` değişkeni, `config.mk` gibi çoklu mimari altyapısı **kurulmaz**; Pi kararı gelirse eklenir.
+Ama ortak/mimariye özel ayrımı baştan korunur.
 
 ## Mimari kararlar
-- PC tarafı: UEFI (BIOS/MBR yok). UEFI zaten 64-bit long mode'da başlar.
-- Bootloader: kendi yazdığımız EFI uygulaması (BOOTX64.EFI), gnu-efi ile.
-- Kernel dili: C (freestanding) + gerekirse assembly (x86_64: NASM · aarch64: GNU as).
-- x86_64 için sistem gcc + gnu-efi; ayrı cross-compiler kullanılmıyor.
-- aarch64 için cross-compiler gerekecek (ör. `gcc-aarch64-linux-gnu` veya clang/lld);
-  seçim Pi kararıyla birlikte yapılacak.
-- Test: QEMU (+ OVMF), GDB ile debug.
-- Disk imajı/dd yok: `build/x86_64/esp/` klasörü QEMU'ya `-drive file=fat:rw:...,format=raw`
-  ile verilir. OVMF pflash ile bağlanır (CODE salt okunur, VARS'ın build/ kopyası).
+- BIOS + kendi iki aşamalı NASM yükleyicimiz; gerekçe `Os_docs/.../docs/02` §2 ve `docs/09` K1.
+- C (freestanding, `-std=c11`) + NASM. Ayrı cross-compiler yok: sistem `gcc` + `ld` + `objcopy`.
+- Kernel derleme bayrakları: `-ffreestanding -nostdlib -nostdinc -isystem $(gcc -print-file-name=include)`
+  (libc başlığı sızamaz), `-mno-red-zone -mgeneral-regs-only` (kesme kodu yığını/SSE durumunu bozmasın),
+  `-fno-stack-protector -fno-pic` (bunlar için çalışma zamanı desteği yok), `-Wall -Wextra`.
+  Kernel düşük adreste (`0x100000`) olduğundan varsayılan `-mcmodel=small` yeterli.
+  `limits.h` kullanma (sistem başlığını çağırır).
+- Monolitik kernel, tek adres alanı; long mode'da bootloader ilk 4 GiB'ı 2 MiB sayfalarla birebir eşler.
+- Test: QEMU başsız, seri port logu + `screendump` ekran görüntüsü; GDB + QEMU gdbstub (`hbreak` kullan).
+
+## Taşınabilirlik
+- Ortak kernel mantığı (bellek yöneticisi, heap, çizim, veri yapıları) `asm`/port I/O içermez.
+- Mimariye özel her şey `arch/x86_64/` altında, küçük bir arayüz başlığının arkasında.
+- Sabit genişlikli tipler (`uint64_t`...); `long` boyutuna güvenilmez.
+- Seri port (COM1) temel debug kanalıdır.
 
 ## Ortam
-- **WSL2** (çekirdek `6.18.54.1-microsoft-standard-WSL2`). Aşama 0'da WSL1 sanılmıştı.
-- `/dev/kvm` mevcut ama kullanıcı `kvm` grubunda olmadığı için yazılamıyor → QEMU şimdilik
-  **TCG** ile çalışır. KVM için kullanıcı: `sudo usermod -aG kvm $USER` + WSL'i yeniden başlatma
-  (run.sh KVM yazılabilirse otomatik kullanır).
-- gcc 15.2, binutils 2.46, nasm 3.01, QEMU 10.2.1, gdb 17.1, gnu-efi 4.0.0, ovmf 2025.11.
-- OVMF: `/usr/share/OVMF/OVMF_CODE_4M.fd`, `/usr/share/OVMF/OVMF_VARS_4M.fd`
-- gnu-efi: `/usr/include/efi`, `/usr/lib/{crt0-efi-x86_64.o,elf_x86_64_efi.lds,libefi.a,libgnuefi.a}`
-- binutils 2.46'da `objcopy --target efi-app-x86_64` YOK → `-O pei-x86-64 --subsystem=10` kullan.
-- **gnu-efi ABI:** Debian'ın `libefi.a`'sı `GNU_EFI_USE_MS_ABI` ile derlenmiş (EFIAPI fonksiyonları
-  `CopyMem`, `SetMem` vb. ms_abi). Bootloader `-DGNU_EFI_USE_MS_ABI` ile derlenmeli;
-  `-DEFI_FUNCTION_WRAPPER` ile bu fonksiyonlar yanlış register'lardan argüman okur (sessiz bellek bozulması).
-  `efi_main` ise libgnuefi'nin `_entry`'si tarafından System V ile çağrılır → `EFIAPI` YAZILMAZ.
-- **Henüz kurulu değil (Pi aşamasında gerekecek):** aarch64 cross-compiler,
-  `qemu-system-aarch64`, aarch64 UEFI firmware (AAVMF/edk2-aarch64; UEFI yolu seçilirse).
-- sudo şifresi girilemez; eksik paket olursa kurulum komutunu kullanıcıya ver.
+- **WSL2.** gcc 15.2, binutils 2.46, nasm 3.01, QEMU 10.2.1, gdb 17.1. Gerekenler: `gcc binutils nasm make qemu-system-x86`;
+  font gerekince `console-setup-linux` (`/usr/share/consolefonts/Lat15-Terminus16.psf.gz`; Türkçe ğ/ı/İ için Lat15-* veya Uni2-*, Lat2-*'de yok).
+- gnu-efi ve OVMF **artık gerekmez**.
+- `/dev/kvm` yazılabilir değil (kullanıcı `kvm` grubunda değil) → QEMU TCG ile çalışır. KVM için: `sudo usermod -aG kvm $USER` + WSL'i yeniden başlat.
+- QEMU referans değerleri (`pc`, 256M; `Os_docs` referansında ölçülmüş): VBE 1024×768×32, pitch 4096,
+  framebuffer `0xFD000000`, R/G/B kaydırma 16/8/0; E820 7 girdi (`q35`'te 9).
+- Görsel kontrol: parlak renkler küçük ölçekte beyaz gibi görünür; şüphede PNG piksel değerine bak.
 
-## Yapı ve komutlar
-- `boot/uefi/main.c` — UEFI bootloader: ESP'den `\kernel.elf`'i okur, ELF segmentlerini yükler,
-  `struct boot_info`'yu doldurur, `ExitBootServices()` çağırıp kernel'e atlar (System V, RDI = boot_info).
-- `include/boot_info.h` — Bootloader/kernel sözleşmesi (memory map, framebuffer renk maskeleri, ACPI RSDP, DTB).
-  UEFI memory map'i sade tiplere çevrilip bitişik bölgeler birleştirilir (~118 girdi → ~36 bölge).
-  BootServices/Loader bölgeleri `MEM_BOOTLOADER_RECLAIMABLE`: firmware sayfa tabloları, GDT/IDT ve
-  boot_info orada; kernel kendi yapılarını kurmadan bunları kullanmamalı.
-- Kernel, mimariye özel: `arch/x86_64/entry.asm` (cli, cld, .bss sıfırlama, 16 KiB yığın,
-  `kernel_main` çağrısı), `linker.ld` (0x100000'a bağlı; `__kernel_start/end`, `__bss_start/end`),
-  `serial.c` (COM1), `cpu.c` (`arch_early_init`, `arch_halt`), `x86_64.h` (iç başlık: inb/outb).
-- Kernel, ortak: `main.c` (`kernel_main`), `console.c` (çıkış dağıtıcı: seri + fbcon),
-  `panic.c` (`panic()`/`kassert()`), `fb.c` (framebuffer çizimi), `selftest.c` (açılışta
-  kprintf/string/utf8/font testleri; başarısızsa panic), `lib/string.c`, `lib/kprintf.c`, `lib/utf8.c`.
-- Ekran konsolu: `font.c` (PSF1/PSF2 ayrıştırıcı, Unicode tablosundan sıralı kod noktası→glif
-  eşlemesi, yoksa U+FFFD/'?' yedek glifi), `font_data.c` (fontu `.incbin` ile .rodata'ya gömer),
-  `fbcon.c` (hücre ızgarası; UTF-8, \n \r \t \b, kaydırmada yalnızca değişen hücreler çizilir,
-  ANSI SGR renkleri 30-37/40-47/90-97/100-107/0/1/22/39/49; `fbcon.h`'ta ANSI_* makroları).
-  Statik sınır 256x128 hücre. İmleç henüz çizilmiyor (klavye aşamasında).
-- Font: `FONT_SRC` (varsayılan `/usr/share/consolefonts/Lat15-Terminus16.psf.gz`, console-setup-linux
-  paketi; Terminus = SIL OFL 1.1). Derlemede `build/<mimari>/font.psf`'e açılır, depoya kopyalanmaz.
-  `make FONT_SRC=...` ile değiştirilebilir (PSF2 ör. `Lat15-Terminus20x10.psf.gz` sınandı).
-  Lat2-* fontlarında ğ/ı/İ YOK; Türkçe için Lat15-* veya Uni2-* kullan.
-- **libc yok kuralı derleyiciyle zorlanır:** kernel `-nostdinc -isystem $(gcc -print-file-name=include)`
-  ile derlenir; `<stdio.h>` gibi glibc başlıkları bulunamaz. Yalnızca gcc'nin freestanding başlıkları
-  (stdint/stddef/stdarg/stdbool) kullanılır; `limits.h` kullanma (sistem limits.h'ını çağırır).
-- `kprintf` formatı: `%[-0#][genişlik|*][.hassasiyet|.*][hh|h|l|ll|z][d i u x X o c s p %]`;
-  `format(printf)` özniteliğiyle gcc tip denetimi yapar. `%p` = `0x` + 16 basamak.
-  selftest beklentileri glibc `snprintf` ile karşılaştırılarak doğrulandı.
-  Kernel belleği UEFI'den OS tipi `0x80000000` ile ayrılır (memory map'te `Kernel` olarak görünür).
-- `Makefile` — `make` (derle), `make run` (pencereli), `make test` (headless), `make clean`
-- `run.sh` — QEMU başlatıcı. `--test` modunda seri port logunda (`build/x86_64/serial.log`)
-  beklenen yazıyı (kernel'in yazdığı satır) arar, monitörden `screendump` ile
-  `build/x86_64/screen.png` alır.
-  Doğrulamada screen.png'yi görsel olarak da kontrol et.
-- Kernel ekrana renkli başlık (Türkçe harfler, kutu karakterleri, 16 renk paleti), selftest
-  sonucu ve bellek haritasını yazar (harita ekrana sığmaz → kaydırma sınanır). Başlık ekrandan
-  kaydığı için görsel kontrolde bellek haritası geçici olarak kapatılabilir. Parlak renkler
-  (55FFFF vb.) küçük ölçekte beyaz gibi görünür; şüphede PNG'deki piksel değerlerine bak.
-- QEMU (q35, 256M) referans değerleri: GOP 1280x800 BGRX, framebuffer 0x80000000;
-  memory map ~118 girdi. Reserved/MMIO girdileri (ör. 0xE0000000 PCIe ECAM) RAM değildir.
-
-## Raspberry Pi'ye kurulum (karar sonrası detaylanacak)
-- Claude yalnızca `build/` altında SD kartın FAT boot bölümüne kopyalanacak dosyaları üretir.
-- SD karta kopyalama/yazma işlemini **kullanıcı kendisi elle** yapar.
-- Pi'de debug için USB-TTL seri kablo (UART) önerilir; ekran çıkışı ikincil doğrulamadır.
-
-## Kurallar
-- Gerçek disk aygıtlarına (/dev/sd*, /dev/nvme*, SD kart vb.) asla yazma.
-  Gerçek donanıma (Pi dahil) Claude hiçbir şey yazmaz; bunu kullanıcı yapar.
-- Proje klasörü dışındaki dosyaları değiştirme.
-- Hata olursa tahminle kod değiştirme; önce çıktı ve logları analiz et, nedenini açıkla, sonra düzelt.
-- Pi modeli ve boot yöntemi kararlaştırılmadan Pi'ye özgü kod yazma.
+## Raspberry Pi (askıda)
+Karar verilirse ayrı bir yükleyici aynı `boot_info`'yu doldurur. Claude yalnızca `build/` altında dosya üretir;
+SD karta **kullanıcı** yazar. O zamana kadar Pi'ye özgü kod yazılmaz.

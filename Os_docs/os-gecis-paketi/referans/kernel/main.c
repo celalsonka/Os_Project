@@ -1,0 +1,159 @@
+/*
+ * main.c — Kernel'in mimariden bağımsız giriş noktası.
+ *
+ * Buraya gelindiğinde: mimariye özel giriş kodu (arch/<mimari>/entry.*)
+ * kendi yığınını kurmuş ve .bss'i sıfırlamıştır; yani standart bir C ortamı
+ * vardır (libc hariç). Firmware'e doğrudan bağımlılık yok: tüm bilgi boot_info'dan gelir.
+ *
+ * Bu dosyada inline asm, port I/O, özel register erişimi YOKTUR;
+ * donanıma yalnızca arch.h arayüzü üzerinden dokunulur.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include "boot_info.h"
+#include "arch.h"
+#include "fb.h"
+#include "fbcon.h"
+#include "font.h"
+#include "kprintf.h"
+#include "panic.h"
+#include "selftest.h"
+
+/* Linker script'in tanımladığı semboller. Değerleri yoktur, yalnızca
+ * ADRESLERİ anlamlıdır: &__kernel_start kernel'in ilk baytının adresidir. */
+extern char __kernel_start[], __kernel_end[];
+extern char __bss_start[], __bss_end[];
+
+_Noreturn void kernel_main(struct boot_info *bi);
+
+/* boot/stage2.asm bu yapıya BAYT OFSETİYLE yazar (BI_* sabitleri). Yapı değişir
+ * de asm güncellenmezse kernel yanlış veri okur; bu denetimler onu derlemede yakalar. */
+_Static_assert(offsetof(struct boot_info, version) == 8, "BI_VERSION");
+_Static_assert(offsetof(struct boot_info, fb) == 16, "BI_FB_BASE");
+_Static_assert(offsetof(struct framebuffer_info, size) == 8, "BI_FB_SIZE");
+_Static_assert(offsetof(struct framebuffer_info, width) == 16, "BI_FB_WIDTH");
+_Static_assert(offsetof(struct framebuffer_info, height) == 20, "BI_FB_HEIGHT");
+_Static_assert(offsetof(struct framebuffer_info, pitch) == 24, "BI_FB_PITCH");
+_Static_assert(offsetof(struct framebuffer_info, bpp) == 28, "BI_FB_BPP");
+_Static_assert(offsetof(struct framebuffer_info, red_shift) == 32, "BI_FB_RED");
+_Static_assert(offsetof(struct boot_info, mem_region_count) == 56, "BI_MEM_COUNT");
+_Static_assert(offsetof(struct boot_info, mem_map) == 64, "BI_MEM_MAP");
+_Static_assert(sizeof(struct mem_region) == 24, "E820 girdisi 24 bayt olmali");
+
+static const char *mem_type_name(uint32_t type)
+{
+    switch (type) {
+    case MEM_USABLE:                 return "Usable";
+    case MEM_RESERVED:               return "Reserved";
+    case MEM_ACPI_RECLAIMABLE:       return "ACPI reclaimable";
+    case MEM_ACPI_NVS:               return "ACPI NVS";
+    case MEM_BAD:                    return "Bad";
+    default:                         return "(bilinmeyen)";
+    }
+}
+
+/* Boyutu okunabilir birimle yazar (KiB / MiB). */
+static void print_size(uint64_t bytes)
+{
+    if (bytes >= 1024 * 1024)
+        kprintf("%6llu MiB", (unsigned long long)(bytes / (1024 * 1024)));
+    else
+        kprintf("%6llu KiB", (unsigned long long)(bytes / 1024));
+}
+
+static void print_boot_info(const struct boot_info *bi)
+{
+    const struct framebuffer_info *fb = &bi->fb;
+
+    kprintf("boot_info    : %p\n", (const void *)bi);
+    kprintf("Kernel       : 0x%08llx - 0x%08llx (bss 0x%08llx - 0x%08llx)\n",
+            (unsigned long long)(uintptr_t)__kernel_start,
+            (unsigned long long)(uintptr_t)__kernel_end,
+            (unsigned long long)(uintptr_t)__bss_start,
+            (unsigned long long)(uintptr_t)__bss_end);
+    kprintf("Framebuffer  : %ux%u, pitch %u, %u bpp, R/G/B kaydirma %u/%u/%u, adres 0x%llx\n",
+            fb->width, fb->height, fb->pitch, fb->bpp,
+            fb->red_shift, fb->green_shift, fb->blue_shift,
+            (unsigned long long)fb->base);
+
+    kprintf("\n--- Bellek haritasi (%llu bolge) ---\n",
+            (unsigned long long)bi->mem_region_count);
+    uint64_t usable = 0;
+    for (uint64_t i = 0; i < bi->mem_region_count; i++) {
+        const struct mem_region *r = &bi->mem_map[i];
+        kprintf("%3llu  0x%016llx - 0x%016llx ", (unsigned long long)i,
+                (unsigned long long)r->base, (unsigned long long)(r->base + r->length));
+        print_size(r->length);
+        kprintf("  %s\n", mem_type_name(r->type));
+        if (r->type == MEM_USABLE)
+            usable += r->length;
+    }
+    kprintf("Usable           : ");
+    print_size(usable);
+    kprintf("\n");
+}
+
+/* Ekran konsolunu başlat: framebuffer + font → metin ızgarası. */
+static void init_screen(const struct boot_info *bi)
+{
+    if (!fb_init(&bi->fb)) {
+        kprintf("Framebuffer desteklenmiyor, yalnizca seri port kullanilacak\n");
+        return;
+    }
+    if (!font_load(font_psf_start, (size_t)(font_psf_end - font_psf_start))) {
+        kprintf("Gomulu font okunamadi, yalnizca seri port kullanilacak\n");
+        return;
+    }
+    if (!fbcon_init())
+        kprintf("fbcon baslatilamadi\n");
+}
+
+/* Konsolun yeteneklerini gösteren başlık: Türkçe karakterler ve renkler. */
+static void print_banner(void)
+{
+    kprintf(ANSI_BOLD ANSI_CYAN "OS" ANSI_RESET " - x86_64 - BIOS - "
+            ANSI_BOLD ANSI_YELLOW "Aşama 4: Framebuffer metin konsolu" ANSI_RESET "\n");
+    kprintf("Konsol: %ux%u karakter, font %ux%u piksel\n",
+            fbcon_cols(), fbcon_rows(), font_width(), font_height());
+    kprintf("Türkçe: çÇ ğĞ ıİ öÖ şŞ üÜ  -  \"Pijamalı hasta yağız şoföre çabucak güvendi.\"\n");
+    kprintf("Kutu  : ┌──────┐ │ OK │ └──────┘   Yedek glif: \xF0\x9F\x98\x80\n");
+
+    /* 16 renklik palet: önce normal (30-37), sonra parlak (90-97) */
+    kprintf("Renkler: ");
+    for (int i = 0; i < 8; i++)
+        kprintf("\033[%dm\033[%dm %d ", 40 + i, i == 0 ? 97 : 30, i);
+    kprintf(ANSI_RESET "\n         ");
+    for (int i = 0; i < 8; i++)
+        kprintf("\033[%dm\033[30m %d ", 100 + i, i + 8);
+    kprintf(ANSI_RESET "\n\n");
+}
+
+/* arch/<mimari>/entry.* buraya, yığını kurup .bss'i sıfırladıktan sonra gelir. */
+_Noreturn void kernel_main(struct boot_info *bi)
+{
+    arch_early_init();  /* Seri port: bundan sonra kprintf çalışır */
+    kprintf("\n=== Kernel basladi ===\n");
+
+    /* Yanlış bir adres ya da uyumsuz bir bootloader ile gelmiş olabiliriz. */
+    if (bi == NULL || bi->magic != BOOT_INFO_MAGIC)
+        panic("boot_info gecersiz (adres %p)", (void *)bi);
+    if (bi->version != BOOT_INFO_VERSION)
+        panic("boot_info surumu %u, beklenen %u", bi->version, BOOT_INFO_VERSION);
+
+    /* Bundan sonra kprintf hem seri porta hem ekrana yazar. */
+    init_screen(bi);
+    print_banner();
+
+    /* Kendi kütüphanemiz (kprintf, string, utf8, font) doğru çalışıyor mu? */
+    if (!selftest_run())
+        panic("selftest basarisiz");
+
+    /* Bellek haritası ekrana sığmayacak kadar uzun: kaydırma da sınanmış olur. */
+    print_boot_info(bi);
+
+    /* Test betiği (run.sh --test) seri port logunda bu satırı arar. */
+    kprintf("\n" ANSI_BOLD ANSI_GREEN "Kernel: Asama 4 tamamlandi" ANSI_RESET "\n");
+
+    /* Yapacak iş kalmadı (henüz zamanlayıcı/görev yok): işlemciyi durdur. */
+    arch_halt();
+}
