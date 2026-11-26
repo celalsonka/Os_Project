@@ -3,12 +3,16 @@
  *
  * Her görevin kendi çekirdek yığını vardır. Görev değiştirmek = şu anki görevin yazmaçlarını
  * kendi yığınına kaydedip diğerininkine geçmek (arch_context_switch). Görevler dairesel
- * bir listededir; zamanlayıcı sıradaki hazır görevi seçer (round-robin).
- * Kesintili (preemptive): her TIME_SLICE tikte zamanlayıcı kesmesi görevi zorla değiştirir;
- * sonsuz döngüdeki bir program bile sistemi kilitleyemez.
+ * bir listededir; zamanlayıcı sıradaki hazır görevi seçer (round-robin). Hazır görev yoksa
+ * "bosta" görevi çalışır ve işlemciyi bir kesmeye kadar uyutur.
+ * Kesintili (preemptive): her TIME_SLICE tikte zamanlayıcı kesmesi görevi zorla değiştirir.
+ * Bekleme: bir olayı bekleyen görev BLOCKED olur ve işlemciyi bırakır; olayı üreten taraf
+ * (ör. klavye kesmesi) task_wake ile uyandırır.
+ * Görev yaşam döngüsü (Unix'in sade hali): biten görev, ebeveyni varsa çıkış kodunu
+ * task_wait ile alana kadar ZOMBIE kalır; ebeveyni yoksa hemen DEAD olur ve toplanır.
  * Tek işlemcide eşzamanlılık kesmelerden gelir; ortak veriye dokunurken kesmeleri
  * kapatmak (arch_irq_save) yeterli kilittir.
- * Kaynak: xv6 kitabı, Bölüm 7 "Scheduling"; OSDev "Context Switching".
+ * Kaynak: xv6 kitabı, Bölüm 7 "Scheduling" (sleep/wakeup, wait/exit); OSDev "Context Switching".
  */
 #include "task.h"
 
@@ -23,17 +27,30 @@
 /* Açılıştan beri çalışan kod (kernel_main -> komut satırı) ilk görevdir; yığını entry.asm'de. */
 static struct task boot_task = { .id = 0, .name = "kabuk", .state = TASK_READY };
 static struct task *current = &boot_task;
+static struct task *idle;
 static volatile uint64_t ticks;
 static int next_id = 1;
-
-void task_init(void)
-{
-    boot_task.next = &boot_task;
-}
 
 struct task *task_current(void)
 {
     return current;
+}
+
+/* Hazır görev yokken çalışır: kesmeye kadar uyu, sonra uyanan görev varsa hemen ona geç. */
+static void idle_loop(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        arch_wait_for_interrupt();
+        task_yield();
+    }
+}
+
+void task_init(void)
+{
+    boot_task.next = &boot_task;
+    idle = task_create("bosta", idle_loop, NULL, 0, NULL);
+    kassert(idle);
 }
 
 /* Yeni görevin ilk çalıştığı yer: arch_context_switch'in "ret"i buraya düşer.
@@ -42,10 +59,11 @@ static void task_start(void)
 {
     arch_enable_interrupts();
     current->entry(current->arg);
-    task_exit();
+    task_exit(0);
 }
 
-struct task *task_create(const char *name, void (*entry)(void *), void *arg, uint64_t space)
+struct task *task_create(const char *name, void (*entry)(void *), void *arg, uint64_t space,
+                         struct task *parent)
 {
     struct task *t = kmalloc(sizeof(*t));
     void *stack = kmalloc(STACK_SIZE);
@@ -55,7 +73,7 @@ struct task *task_create(const char *name, void (*entry)(void *), void *arg, uin
         return NULL;
     }
     *t = (struct task){ .state = TASK_READY, .stack = stack, .space = space,
-                        .entry = entry, .arg = arg };
+                        .parent = parent, .entry = entry, .arg = arg };
     ksnprintf(t->name, sizeof(t->name), "%s", name);
     t->sp = arch_stack_init((uint64_t)stack + STACK_SIZE, task_start);
 
@@ -75,7 +93,7 @@ static void free_task(struct task *t)
     kfree(t);
 }
 
-/* Biten görevleri listeden çıkarıp serbest bırak. Çalışan görev kendi yığınını
+/* DEAD görevleri listeden çıkarıp serbest bırak. Çalışan görev kendi yığınını
  * serbest bırakamaz; bu yüzden ölüler bir sonraki görev değişiminde toplanır. */
 static void reap(void)
 {
@@ -90,15 +108,19 @@ static void reap(void)
     }
 }
 
-/* Sıradaki hazır görevi seçip ona geçer. Kesmeler kapalıyken çağrılmalı. */
+/* Sıradaki hazır görevi (yoksa boşta görevini) seçip ona geçer. Kesmeler kapalıyken çağrılmalı. */
 static void schedule(void)
 {
     reap();
-    struct task *next = current->next;
-    while (next->state != TASK_READY && next != current)
-        next = next->next;
-    if (next->state != TASK_READY)
-        panic("calisacak gorev yok");      /* Kabuk hiç uyumadığı için olmamalı */
+    struct task *next = idle;
+    for (struct task *t = current->next;; t = t->next) {
+        if (t->state == TASK_READY && t != idle) {
+            next = t;
+            break;
+        }
+        if (t == current)
+            break;
+    }
     if (next == current)
         return;
 
@@ -139,13 +161,49 @@ void task_sleep(uint64_t ms)
     arch_irq_restore(irq);
 }
 
-void task_exit(void)
+void task_block(const void *channel)
+{
+    current->channel = channel;
+    current->state = TASK_BLOCKED;
+    schedule();
+}
+
+void task_wake(const void *channel)
+{
+    uint64_t irq = arch_irq_save();
+    struct task *t = current;
+    do {
+        if (t->state == TASK_BLOCKED && t->channel == channel)
+            t->state = TASK_READY;
+        t = t->next;
+    } while (t != current);
+    arch_irq_restore(irq);
+}
+
+/* Görevi bitirir: çocukları sahipsiz kalır (zombi olanlar hemen toplanır); ebeveyni varsa
+ * zombi olup ebeveyni uyandırır. Kesmeler kapalıyken çağrılır. */
+static void finish(struct task *t, int code)
+{
+    t->exit_code = code & 0xFF;
+    for (struct task *u = t->next; u != t; u = u->next) {
+        if (u->parent == t) {
+            u->parent = NULL;
+            if (u->state == TASK_ZOMBIE)
+                u->state = TASK_DEAD;
+        }
+    }
+    t->state = t->parent ? TASK_ZOMBIE : TASK_DEAD;
+    if (t->parent)
+        task_wake(t);                       /* Ebeveyn, çocuğun kendisini kanal olarak bekler */
+}
+
+void task_exit(int code)
 {
     arch_irq_save();
-    kassert(current != &boot_task);
-    current->state = TASK_DEAD;
+    kassert(current != &boot_task && current != idle);
+    finish(current, code);
     schedule();
-    panic("olu gorev yeniden calisti");
+    panic("biten gorev yeniden calisti");
 }
 
 static struct task *find(int id)
@@ -159,34 +217,46 @@ static struct task *find(int id)
     return NULL;
 }
 
-bool task_alive(int id)
+bool task_wait(int id, int *exit_code)
 {
     uint64_t irq = arch_irq_save();
     struct task *t = find(id);
-    bool alive = t && t->state != TASK_DEAD;
+    bool ok = t && t->parent == current;
+    if (ok) {
+        while (t->state != TASK_ZOMBIE)     /* Zombi olana kadar t serbest bırakılmaz */
+            task_block(t);
+        *exit_code = t->exit_code;
+        t->state = TASK_DEAD;
+    }
     arch_irq_restore(irq);
-    return alive;
+    return ok;
 }
 
+/* Kullanıcı programını durdurur. Kesme içinden (Ctrl+C) çalışan görevin kendisi
+ * durdurulursa buradan hiç dönülmez: zamanlayıcı başka göreve geçer. */
 bool task_kill(int id)
 {
     uint64_t irq = arch_irq_save();
     struct task *t = find(id);
-    bool ok = t && t->space && t != current && t->state != TASK_DEAD;
-    if (ok)                 /* Kaynakları bir sonraki görev değişiminde toplanır */
-        t->state = TASK_DEAD;
+    bool ok = t && t->space && (t->state == TASK_READY || t->state == TASK_SLEEPING ||
+                                t->state == TASK_BLOCKED);
+    if (ok) {
+        finish(t, EXIT_KILLED);
+        if (t == current)
+            schedule();
+    }
     arch_irq_restore(irq);
     return ok;
 }
 
 void task_print_all(void)
 {
-    static const char *const state_names[] = { "hazir", "uyuyor", "bitti" };
+    static const char *const state_names[] = { "hazir", "uyuyor", "bekliyor", "zombi", "bitti" };
     uint64_t irq = arch_irq_save();
-    kprintf("  %-4s %-8s %s\n", "No", "Durum", "Ad");
+    kprintf("  %-4s %-9s %s\n", "No", "Durum", "Ad");
     struct task *t = &boot_task;
     do {
-        kprintf("  %-4d %-8s %s%s\n", t->id, state_names[t->state], t->name,
+        kprintf("  %-4d %-9s %s%s\n", t->id, state_names[t->state], t->name,
                 t->space ? "" : " (cekirdek)");
         t = t->next;
     } while (t != &boot_task);

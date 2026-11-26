@@ -8,8 +8,9 @@
  * Bazı tuşlar (sağ Alt = AltGr, keypad Enter) önce 0xE0 ön eki gönderir.
  *
  * Klavye her baytta IRQ 1 kesmesi üretir: kesme işleyicisi baytı okur, karaktere çevirir ve
- * küçük bir halka tampona koyar; okuyan taraf (komut satırı) tampondan alır. Böylece
- * işlemci tuş beklerken boşa dönmez. Denetleyiciyi BIOS'un kurduğu haliyle kullanıyoruz.
+ * çekirdeğe (kernel_key_pressed, kernel/tty.c) verir; tamponlama ve kimin okuyacağı oranın işi.
+ * Ctrl + harf, terminal geleneğindeki kontrol karakterine çevrilir: Ctrl+C = 0x03.
+ * Denetleyiciyi BIOS'un kurduğu haliyle kullanıyoruz.
  * Kaynak: OSDev "PS/2 Keyboard", "8042 PS/2 Controller".
  */
 #include "arch.h"
@@ -24,12 +25,13 @@
 #define SC_EXTENDED       0xE0
 #define SC_LEFT_SHIFT     0x2A
 #define SC_RIGHT_SHIFT    0x36
+#define SC_CTRL           0x1D    /* 0xE0 ön ekiyle: sağ Ctrl */
 #define SC_ALT            0x38    /* 0xE0 ön ekiyle: sağ Alt (AltGr) */
 #define SC_CAPS_LOCK      0x3A
 #define SC_ENTER          0x1C    /* 0xE0 ön ekiyle: keypad Enter */
 #define KEY_COUNT         0x58
 #define KEY_ESC           0x1B    /* Esc'nin karakter karşılığı */
-#define BUFFER_SIZE       64      /* 2'nin kuvveti: indeks "& (BUFFER_SIZE - 1)" ile sarar */
+#define CONTROL_MASK      0x1F    /* Ctrl+A = 1 ... Ctrl+Z = 26 */
 
 /* Türkçe Q düzeni: tarama kodu -> Unicode kod noktası. 0 = karakter üretmeyen tuş. */
 static const uint16_t keymap_normal[KEY_COUNT] = {
@@ -59,7 +61,7 @@ static const uint16_t keymap_altgr[KEY_COUNT] = {
     [0x10] = '@', [0x12] = 0x20AC /* € */, [0x1B] = '~', [0x2B] = '`', [0x56] = '|',
 };
 
-static bool shift_down, altgr_down, caps_lock, extended;
+static bool shift_down, ctrl_down, altgr_down, caps_lock, extended;
 
 /* Harf tuşları: Caps Lock yalnızca bunları etkiler. Türkçe Q'da üç harf sırası
  * kesintisiz (q..ü, a..i, z..ç), bu yüzden üç aralık yeterli. */
@@ -79,9 +81,11 @@ static uint32_t handle_scancode(uint8_t sc)
     bool released = sc & SC_RELEASE;
     uint8_t key = sc & ~SC_RELEASE;
 
-    if (extended) {             /* Ön ekli tuşlardan yalnızca AltGr ve keypad Enter */
+    if (extended) {             /* Ön ekli tuşlardan yalnızca sağ Ctrl, AltGr ve keypad Enter */
         extended = false;
-        if (key == SC_ALT)
+        if (key == SC_CTRL)
+            ctrl_down = !released;
+        else if (key == SC_ALT)
             altgr_down = !released;
         else if (key == SC_ENTER && !released)
             return '\n';
@@ -92,6 +96,10 @@ static uint32_t handle_scancode(uint8_t sc)
         shift_down = !released;
         return 0;
     }
+    if (key == SC_CTRL) {
+        ctrl_down = !released;
+        return 0;
+    }
     if (released || key >= KEY_COUNT)
         return 0;
     if (key == SC_CAPS_LOCK) {
@@ -99,16 +107,14 @@ static uint32_t handle_scancode(uint8_t sc)
         return 0;
     }
 
+    if (ctrl_down)              /* Yalnızca ASCII harflerin kontrol karakteri var */
+        return keymap_normal[key] >= 'a' && keymap_normal[key] <= 'z'
+                   ? keymap_normal[key] & CONTROL_MASK : 0;
     if (altgr_down)
         return keymap_altgr[key];
     bool upper = shift_down != (caps_lock && is_letter_key(key));
     return upper ? keymap_shift[key] : keymap_normal[key];
 }
-
-/* Halka tampon: kesme işleyicisi "head"i, okuyan "tail"i ilerletir. Her indeksi tek bir taraf
- * yazdığından (tek üretici, tek tüketici) kilide gerek yok. */
-static uint32_t buffer[BUFFER_SIZE];
-static volatile uint32_t head, tail;
 
 /* Denetleyicide bekleyen eski baytları (ör. BIOS sırasında basılan tuşlar) at. PIC kesmeyi
  * sinyalin yükselen kenarında üretir: tampon dolu kalırsa yeni kenar oluşmaz, klavye susar. */
@@ -127,15 +133,6 @@ void keyboard_irq(void)
     if (status & STATUS_FROM_MOUSE)
         return;
     uint32_t c = handle_scancode(byte);
-    if (c && head - tail < BUFFER_SIZE)     /* Tampon doluysa tuş düşer */
-        buffer[head++ & (BUFFER_SIZE - 1)] = c;
-}
-
-bool arch_keyboard_poll(uint32_t *c)
-{
-    if (tail == head)
-        return false;
-    *c = buffer[tail & (BUFFER_SIZE - 1)];
-    tail++;
-    return true;
+    if (c)
+        kernel_key_pressed(c);
 }

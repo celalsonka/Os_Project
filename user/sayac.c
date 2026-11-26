@@ -4,8 +4,9 @@
  */
 #include "ulib.h"
 
-int main(void)
+int main(const char *arg)
 {
+    (void)arg;
     for (int i = 1; i <= 5; i++) {
         print("sayac: ");
         print_number(i);

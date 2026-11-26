@@ -1,10 +1,10 @@
 /*
  * shell.c — Basit komut satırı (çekirdeğin ilk görevi "kabuk" olarak çalışır).
  *
- * Döngü: istem yaz -> klavyeden bir satır oku (yazılanı ekrana yansıt, Backspace ile sil)
- * -> ilk sözcüğü komut, kalanını argüman say -> komut tablosundan bulup çalıştır.
- * Tuş beklerken işlemci "hlt" ile uyur; klavye ya da zamanlayıcı kesmesi uyandırır.
- * Satır UTF-8 saklanır; Türkçe harfler 2 bayt olduğundan silme bayt değil karakter siler.
+ * Döngü: istem yaz -> bir satır oku (tty) -> ilk sözcüğü komut, kalanını argüman say ->
+ * yerleşik komutsa çalıştır, değilse aynı adlı programı başlat (Unix kabukları gibi).
+ * Program ön planda çalışırken klavye ona geçer; Ctrl+C onu durdurur. Sonuna "&" konan
+ * program arka planda çalışır ve komut satırı hemen geri döner.
  */
 #include "shell.h"
 
@@ -20,20 +20,11 @@
 #include "process.h"
 #include "string.h"
 #include "task.h"
-#include "utf8.h"
+#include "tty.h"
 
 #define LINE_MAX 160
-#define KEY_ESC  0x1B
 
 static const struct boot_info *boot_info;
-
-static uint32_t read_key(void)
-{
-    uint32_t c;
-    while (!arch_keyboard_poll(&c))
-        arch_wait_for_interrupt();
-    return c;
-}
 
 /* Ondalık sayıyı okur; sayı değilse -1. */
 static int parse_number(const char *s)
@@ -51,7 +42,25 @@ static int parse_number(const char *s)
 
 static void cmd_help(const char *arg);
 static void cmd_clear(const char *arg) { (void)arg; fbcon_clear(); }
-static void cmd_echo(const char *arg) { kprintf("%s\n", arg); }
+/* Metni yazar; "yaz metin > dosya" metni dosyaya kaydeder. */
+static void cmd_echo(const char *arg)
+{
+    char text[LINE_MAX];
+    const char *redirect = NULL;
+    for (const char *p = arg; *p; p++)
+        if (p[0] == ' ' && p[1] == '>' && p[2] == ' ')
+            redirect = p;
+    if (!redirect) {
+        kprintf("%s\n", arg);
+        return;
+    }
+    size_t len = (size_t)(redirect - arg);
+    memcpy(text, arg, len);
+    text[len++] = '\n';
+    const char *error = fs_write(redirect + 3, text, len);
+    if (error)
+        kprintf("Yazılamadı: %s\n", error);
+}
 static void cmd_tasks(const char *arg) { (void)arg; task_print_all(); }
 
 static void cmd_memory(const char *arg)
@@ -102,59 +111,99 @@ static void cmd_time(const char *arg)
 static void cmd_files(const char *arg)
 {
     (void)arg;
-    const struct file *f;
-    for (size_t i = 0; (f = fs_file(i)); i++)
-        kprintf("  %-16s %6u bayt\n", f->name, f->size);
+    fs_list();
+}
+
+/* Dosyanın tamamını heap'e okur ('\0' ile sonlandırır); bulunamazsa NULL. */
+static char *load_file(const char *name, long *size)
+{
+    *size = fs_size(name);
+    char *data = *size >= 0 ? kmalloc((size_t)*size + 1) : NULL;
+    if (data && fs_read(name, data, (size_t)*size) == *size) {
+        data[*size] = '\0';
+        return data;
+    }
+    kfree(data);
+    kprintf("Dosya okunamadı: %s\n", name);
+    return NULL;
 }
 
 static void cmd_read(const char *arg)
 {
-    const struct file *f = fs_find(arg);
-    char *text = f ? fs_read(f) : NULL;
-    if (!text) {
-        kprintf("Dosya okunamadı: %s\n", arg);
-        return;
-    }
-    kprintf("%s", text);
+    long size;
+    char *text = load_file(arg, &size);
+    if (text)
+        kprintf("%s", text);
     kfree(text);
 }
 
-/* "calistir ad" programı ön planda çalıştırır (bitene kadar bekler, Esc durdurur);
- * "calistir ad &" arka planda başlatıp hemen döner. */
-static void cmd_run(const char *arg)
+static void cmd_delete(const char *arg)
 {
-    char name[100];
-    size_t len = strlen(arg);
-    bool background = len > 0 && arg[len - 1] == '&';
-    if (background)
-        len--;
-    while (len > 0 && arg[len - 1] == ' ')
-        len--;
-    if (len == 0 || len >= sizeof(name)) {
-        kprintf("Kullanım: calistir <dosya> [&]\n");
+    const char *error = fs_delete(arg);
+    if (error)
+        kprintf("Silinemedi: %s\n", error);
+}
+
+static void cmd_copy(const char *arg)
+{
+    char source[64];
+    const char *target = arg;
+    while (*target && *target != ' ')
+        target++;
+    size_t len = (size_t)(target - arg);
+    while (*target == ' ')
+        target++;
+    if (len == 0 || len >= sizeof(source) || *target == '\0') {
+        kprintf("Kullanım: kopyala <kaynak> <hedef>\n");
         return;
     }
-    memcpy(name, arg, len);
-    name[len] = '\0';
+    memcpy(source, arg, len);
+    source[len] = '\0';
+    long size;
+    char *data = load_file(source, &size);
+    const char *error = data ? fs_write(target, data, (size_t)size) : NULL;
+    if (error)
+        kprintf("Kopyalanamadı: %s\n", error);
+    kfree(data);
+}
 
-    const struct file *f = fs_find(name);
-    void *image = f ? fs_read(f) : NULL;
-    int id = image ? process_start(name, image, f->size) : -1;
-    kfree(image);                       /* Program kendi sayfalarına kopyalandı */
+/* "ad [argüman] [&]": programı ön planda çalıştırıp bekler ya da arka planda başlatır. */
+static void run_program(const char *name, char *arg)
+{
+    size_t len = strlen(arg);
+    bool background = len > 0 && arg[len - 1] == '&';
+    if (background) {
+        arg[--len] = '\0';
+        while (len > 0 && arg[len - 1] == ' ')
+            arg[--len] = '\0';
+    }
+    int id = process_spawn(name, arg, !background);
     if (id < 0) {
-        kprintf("Çalıştırılamadı: %s\n", name);
+        kprintf("Bilinmeyen komut ya da program: %s ('yardim' yazın)\n", name);
         return;
     }
     if (background) {
         kprintf("[%d] %s arka planda\n", id, name);
         return;
     }
-    while (task_alive(id)) {
-        uint32_t c;
-        if (arch_keyboard_poll(&c) && c == KEY_ESC && task_kill(id))
-            kprintf("[%d] %s durduruldu (Esc)\n", id, name);
-        arch_wait_for_interrupt();
-    }
+    int code;
+    if (process_wait(id, &code) && code != 0)
+        kprintf("[%s] çıkış kodu %d\n", name, code);
+}
+
+static void cmd_run(const char *arg)
+{
+    char line[LINE_MAX];
+    ksnprintf(line, sizeof(line), "%s", arg);
+    char *rest = line;
+    while (*rest && *rest != ' ')
+        rest++;
+    if (*rest)
+        *rest++ = '\0';
+    if (line[0])
+        run_program(line, rest);
+    else
+        kprintf("Kullanım: calistir <program> [argüman] [&]\n");
 }
 
 static void cmd_kill(const char *arg)
@@ -190,7 +239,9 @@ static const struct command {
     { "zaman",    "açılıştan beri geçen süre",               cmd_time },
     { "dosyalar", "diskteki dosyalar",                       cmd_files },
     { "oku",      "oku <dosya>: dosyayı yazdır",             cmd_read },
-    { "calistir", "calistir <dosya> [&]: program çalıştır",  cmd_run },
+    { "sil",      "sil <dosya>: kullanıcı dosyasını sil",    cmd_delete },
+    { "kopyala",  "kopyala <kaynak> <hedef>",                cmd_copy },
+    { "calistir", "calistir <program> [argüman] [&]",        cmd_run },
     { "gorevler", "çalışan görevler",                        cmd_tasks },
     { "durdur",   "durdur <no>: programı durdur",            cmd_kill },
     { "istisna",  "çekirdekte sıfıra böl (sistem durur)",    cmd_exception },
@@ -225,55 +276,19 @@ static void execute(char *line)
             return;
         }
     }
-    kprintf("Bilinmeyen komut: %s ('yardim' yazın)\n", line);
-}
-
-/* Enter'a kadar bir satır okur; yazılanları ekrana yansıtır. */
-static void read_line(char *line)
-{
-    size_t len = 0;
-    for (;;) {
-        fbcon_cursor(true);
-        uint32_t c = read_key();
-        fbcon_cursor(false);
-
-        if (c == '\n') {
-            kprintf("\n");
-            line[len] = '\0';
-            return;
-        }
-        if (c == '\b') {
-            if (len == 0)
-                continue;
-            do                          /* UTF-8 devam baytlarını (10xxxxxx) da sil */
-                len--;
-            while (len > 0 && ((uint8_t)line[len] & 0xC0) == 0x80);
-            kprintf("\b \b");           /* Geri git, boşlukla ez, yine geri git */
-            continue;
-        }
-        if (c < 0x20)                   /* Tab, Esc ve diğer kontrol karakterleri yok */
-            continue;
-        char bytes[5];
-        int n = utf8_encode(c, bytes);
-        if (len + n >= LINE_MAX)
-            continue;
-        bytes[n] = '\0';
-        memcpy(line + len, bytes, n);
-        len += n;
-        kprintf("%s", bytes);
-    }
+    run_program(line, arg);             /* Yerleşik değil: aynı adlı program */
 }
 
 void shell_run(const struct boot_info *bi)
 {
     boot_info = bi;
     char line[LINE_MAX];
-    kprintf("Komutlar için 'yardim' yazın.\n");
+    kprintf("Komutlar için 'yardim' yazın; programlar adlarıyla çalışır (ör. merhaba, topla.tr).\n");
     for (;;) {
         fbcon_set_color(COLOR_LIGHT_GREEN, COLOR_BLACK);
         kprintf("> ");
         fbcon_set_color(COLOR_LIGHT_GRAY, COLOR_BLACK);
-        read_line(line);
+        tty_read_line(line, sizeof(line));
         execute(line);
     }
 }

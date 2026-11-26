@@ -1,22 +1,64 @@
 /*
- * ulib.c — Kullanıcı programlarının giriş noktası ve yazdırma yardımcıları.
+ * ulib.c — Kullanıcı programlarının giriş noktası ve yardımcıları.
  */
 #include "ulib.h"
 
-/* Çekirdek programı imajın ilk baytından başlatır (user.ld .text.entry'yi başa koyar). */
-__attribute__((section(".text.entry"))) _Noreturn void _start(void);
+/* Çekirdek programı imajın ilk baytından başlatır (user.ld .text.entry'yi başa koyar);
+ * argüman metninin adresi RDI'da, yani _start'ın ilk parametresinde gelir. */
+__attribute__((section(".text.entry"))) _Noreturn void _start(const char *arg);
 
-void _start(void)
+void _start(const char *arg)
 {
-    exit(main());
+    exit(main(arg));
+}
+
+size_t strlen(const char *s)
+{
+    size_t n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+int strcmp(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return (unsigned char)*a - (unsigned char)*b;
+}
+
+void *memcpy(void *dest, const void *src, size_t n)
+{
+    return memmove(dest, src, n);
+}
+
+void *memmove(void *dest, const void *src, size_t n)
+{
+    unsigned char *d = dest;
+    const unsigned char *s = src;
+    if (d < s) {
+        while (n--)
+            *d++ = *s++;
+    } else {
+        while (n--)
+            d[n] = s[n];
+    }
+    return dest;
+}
+
+void *memset(void *dest, int value, size_t n)
+{
+    unsigned char *d = dest;
+    while (n--)
+        *d++ = (unsigned char)value;
+    return dest;
 }
 
 void print(const char *text)
 {
-    size_t len = 0;
-    while (text[len])
-        len++;
-    write(text, len);
+    write(text, strlen(text));
 }
 
 void print_number(long n)
@@ -32,4 +74,21 @@ void print_number(long n)
     if (n < 0)
         buf[--i] = '-';
     print(buf + i);
+}
+
+bool parse_number(const char *s, long *out)
+{
+    bool negative = *s == '-';
+    long value = 0;
+    if (negative)
+        s++;
+    if (*s == '\0')
+        return false;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9')
+            return false;
+        value = value * 10 + (*s - '0');
+    }
+    *out = negative ? -value : value;
+    return true;
 }

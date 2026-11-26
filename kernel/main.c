@@ -76,10 +76,7 @@ void kernel_main(struct boot_info *bi)
     selftest_run();
     kprintf("Bellek: %lu MiB boş, kesmeler, sayfalama, heap ve görevler hazır\n",
             pmm_free_pages() * PAGE_SIZE / (1024 * 1024));
-    if (fs_init())
-        kprintf("Disk: dosya sistemi okundu ('dosyalar' yazın)\n");
-    else
-        kprintf("Disk: dosya sistemi bulunamadı\n");
+    fs_init();
     arch_enable_interrupts();
     kprintf("Kernel hazir.\n");
     shell_run(bi);

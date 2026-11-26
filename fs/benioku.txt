@@ -1,3 +1,0 @@
-Bu dosya diskteki tar arşivinden okundu.
-Diskte kullanıcı programları da var: merhaba, sayac, sonsuz, hata.
-Denemek için: calistir merhaba   ·   calistir sayac &   ·   gorevler

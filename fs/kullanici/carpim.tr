@@ -1,0 +1,12 @@
+# 1'den 5'e çarpım tablosu (iç içe döngü ve metin birleştirme)
+i = 1
+iken i <= 5
+    satir = ""
+    j = 1
+    iken j <= 5
+        satir = satir + i * j + "  "
+        j = j + 1
+    son
+    yaz satir
+    i = i + 1
+son

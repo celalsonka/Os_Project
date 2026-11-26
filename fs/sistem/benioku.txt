@@ -1,0 +1,5 @@
+Bu dosya açılış diskindeki salt okunur "sistem" bölümünden okundu.
+Programlar: merhaba, selam, sayac, sonsuz, hata, kabukcuk, duzenle, yorumla
+Kendi programını yaz:   duzenle deneme.tr   ->  e  ile satır ekle,  k  ile kaydet,  c  ile çık
+Çalıştır:               deneme.tr
+Örnekler (kullanıcı diskinde): topla.tr, carpim.tr, tahmin.tr

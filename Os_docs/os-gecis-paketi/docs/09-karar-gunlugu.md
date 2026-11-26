@@ -80,6 +80,50 @@
 - Durum: Kabul (kullanıcının mevcut kararı)
 - Karar: Pi modeli ve açılış yöntemi belirlenene kadar Pi'ye özgü kod yazılmaz. `boot_info` firmware'den bağımsız tutulur; ileride sürüm 3'te `dtb` eklenir.
 
+### K10 — Bekleme modeli: kanal üzerinde block/wake (xv6 sleep/wakeup)
+- Tarih / Durum: 2026-11-26 / Önerildi
+- Soru: Klavye girdisi, `wait` gibi olayları bekleyen görev işlemciyi nasıl bırakacak?
+- Seçenekler: (A) her olay için ayrı bekleme kuyruğu yapısı · (B) xv6 modeli: görev bir "kanal" adresi üzerinde uyur, olay sahibi aynı adresle uyandırır · (C) meşgul bekleme / hlt döngüsü
+- Karar: **B** — ek veri yapısı yok (görev listesi taranır), kayıp uyandırma kesmeler kapalıyken denetlenerek önlenir.
+- Neden: en az kod; xv6 kitabında öğretilen yöntem; tek işlemcide kilit = kesmeleri kapatmak.
+- Kanıt: `make test` adım 4 (read, Ctrl+C, spawn/wait); elle: arka plandaki okuyucu tuş çalmadı.
+- Sonuçlar ve riskler: bir olay o kanaldaki herkesi uyandırır ("gürleyen sürü"): arka plan okuyucusu her tuşta uyanıp yeniden uyur; görev sayısı küçükken önemsiz.
+- Yeniden değerlendirme: çok işlemci (SMP) ya da çok sayıda görev gerektiğinde.
+
+### K11 — Program başlatma: spawn + wait (fork/exec değil), zombi ve sahipsiz görevler
+- Tarih / Durum: 2026-11-26 / Önerildi
+- Soru: Bir program başka bir programı nasıl başlatıp sonucunu alacak?
+- Seçenekler: (A) Unix fork + exec + wait · (B) spawn(ad, argüman) + wait(no)
+- Karar: **B** — fork adres alanı kopyalamayı (ya da copy-on-write) gerektirir; spawn tek adımda yükler.
+- Neden: kod bütçesi; anlatılabilirlik; Windows CreateProcess ve POSIX posix_spawn da bu modeldir.
+- Sonuçlar ve riskler: çıkış kodu ebeveyn alana kadar "zombi" saklanır; ebeveynsiz (arka plan) görev bitince hemen toplanır. Argüman tek metin (argv yok). Ön plan, wait süresince çocuğa devredilir (süreç grubu kavramının en sade hali).
+
+### K12 — Dosya sistemi: kendi basit biçimimiz, ardışık bloklar, bütün dosya okuma/yazma
+- Tarih / Durum: 2026-11-26 / Önerildi
+- Soru: Yazılabilir dosya sistemi hangi biçimde olacak?
+- Seçenekler: (A) tar'ı yazılabilir yapmak · (B) FAT16 · (C) kendi biçimimiz: süper blok + 64 girdilik düz tablo + blok bitmap'i, dosyalar ardışık
+- Karar: **C** — çekirdek tarafı ~250 satır, her bayt anlatılabilir; aynı biçim sistem bölümünde de kullanıldı, tar kaldırıldı.
+- Neden: FAT küme zinciri, 8.3 adlar ve daha çok kod ister; tar'da silme/büyütme kötü. Linux'tan erişim için `tools/fsutil` yeterli.
+- Kanıt: `make test` adım 5-6; `fsutil oku` ile ana makinede doğrulama; QEMU yeniden başlatılınca dosya duruyor.
+- Sonuçlar ve riskler: dizin, izin yok; dosya bütün olarak yazılır (open/close/tanımlayıcı tablosu yok); ardışık yerleşim zamanla parçalanır (birleştirme yok). Yazma sırası (veri → bitmap → tablo → eski bloklar) yarıda kesilmede dosyayı bozmaz, en kötü blok sızdırır. Disk erişimi kesmeler kapalıyken yapılır.
+- Yeniden değerlendirme: büyük dosyalar ya da dizin ihtiyacı çıkarsa.
+
+### K13 — İki disk: açılış diski (her derlemede yenilenir) + kalıcı kullanıcı diski
+- Tarih / Durum: 2026-11-26 / Önerildi
+- Soru: Kullanıcının yazdığı dosyalar derleme sonrasında nasıl korunacak?
+- Karar: kullanıcı bölümü ayrı imajda (`kullanici.img`, birincil IDE yardımcı disk), `make` yalnızca yoksa oluşturur, `make clean` silmez; testler temiz bir kopya kullanır.
+- Kanıt: QEMU belgesi (`if=ide,index=1` = ide0 yardımcı); xv6 `ide.c` (disk seçimi bit 4, yokluk = durum 0).
+- Sonuçlar ve riskler: `q35` makinesinde IDE yok (AHCI): orada iki bölüm de bağlanamaz, sistem dosyasız açılır.
+
+### K14 — OS içinde programlama: kendi küçük dilimiz + yorumlayıcı (derleyici değil)
+- Tarih / Durum: 2026-11-26 / Önerildi
+- Soru: Kullanıcı OS çalışırken yazdığı programı nasıl çalıştıracak?
+- Seçenekler: (A) C derleyicisi yazmak · (B) hazır derleyici taşımak (tcc, chibicc) · (C) küçük assembler · (D) kendi dilimiz + yorumlayıcı
+- Karar: **D** — ~570 satırlık tek kullanıcı programı; sözcükleyici + özyinelemeli iniş, AST'siz doğrudan çalıştırma.
+- Neden: A çok büyük; B "başkasının kodu yok" kuralına aykırı; C kullanımı zor ve öğretici değeri dar.
+- Kaynak: R. Nystrom, "Crafting Interpreters".
+- Sonuçlar ve riskler: yalnızca tam sayı ve en çok 127 baytlık metin; fonksiyon/dizi yok; program en çok 1024 sözcük.
+
 ## 4. Aşama notu şablonu (`docs/asamalar/NN-ad.md`)
 Her aşama sonunda Claude (kullanıcı onayladıktan sonra) **1-2 sayfalık** bir not yazar. Tez bölümünün iskeleti olarak tasarlandı. Dosya adı `docs/asamalar/05-gdt-idt.md` gibi. Dil: Türkçe, açık, süssüz.
 

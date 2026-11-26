@@ -7,8 +7,9 @@
 
 #define KERNEL_ADDRESS 0x100000         /* Çekirdeğin kodu */
 
-int main(void)
+int main(const char *arg)
 {
+    (void)arg;
     print("hata: çekirdek belleğine yazmayı deniyorum...\n");
     *(volatile long *)KERNEL_ADDRESS = 0;
     print("hata: bu satır hiç yazılmamalı!\n");

@@ -30,10 +30,11 @@ arch_context_switch:
     pop rbp
     ret
 
-; arch_enter_user(uint64_t entry, uint64_t user_stack) — geri dönmez.
+; arch_enter_user(uint64_t entry, uint64_t user_stack, uint64_t arg) — geri dönmez.
 ; Halka 3'e "kesmeden dönüyormuş gibi" geçilir: iretq yığından RIP, CS, RFLAGS, RSP, SS alır;
 ; CS'nin halka 3 seçicisi olması ayrıcalığı düşürür. Yazmaçlar sıfırlanır ki çekirdeğe ait
-; değerler kullanıcı programına sızmasın. Kaynak: OSDev "Getting to Ring 3".
+; değerler kullanıcı programına sızmasın; yalnızca RDI programın ilk argümanını taşır.
+; Kaynak: OSDev "Getting to Ring 3".
 global arch_enter_user
 arch_enter_user:
     push USER_DS                ; SS
@@ -41,12 +42,12 @@ arch_enter_user:
     push RFLAGS_IF              ; RFLAGS
     push USER_CS                ; CS
     push rdi                    ; RIP
+    mov rdi, rdx                ; main'in argümanı (System V: ilk argüman RDI)
     xor eax, eax
     xor ebx, ebx
     xor ecx, ecx
     xor edx, edx
     xor esi, esi
-    xor edi, edi
     xor ebp, ebp
     xor r8d, r8d
     xor r9d, r9d

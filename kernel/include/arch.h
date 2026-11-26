@@ -32,9 +32,6 @@ uint64_t arch_irq_save(void);           /* Kesmeleri kapatır, önceki durumu d�
 void arch_irq_restore(uint64_t state);
 void arch_wait_for_interrupt(void);     /* Kesmeleri açar ve bir kesme gelene kadar uyur */
 
-/* ---- Klavye: kesmeyle dolan tampondan bir karakter (Enter '\n', Backspace '\b', Esc 0x1B) ---- */
-bool arch_keyboard_poll(uint32_t *c);
-
 /* ---- Sayfalama. "space" bir adres alanıdır; 0 = çekirdeğin adres alanı ---- */
 enum map_flags {
     MAP_WRITE       = 1 << 0,
@@ -54,13 +51,17 @@ void arch_space_switch(uint64_t space);
 uint64_t arch_stack_init(uint64_t stack_top, void (*entry)(void));
 void arch_context_switch(uint64_t *save_sp, uint64_t new_sp);
 void arch_set_kernel_stack(uint64_t top);       /* Kullanıcı modundan kesme gelince kullanılacak yığın */
-_Noreturn void arch_enter_user(uint64_t entry, uint64_t user_stack);
+/* Halka 3'e geçer; programın ilk argümanı (RDI) arg olur. */
+_Noreturn void arch_enter_user(uint64_t entry, uint64_t user_stack, uint64_t arg);
 
-/* ---- Disk: tek sektör (512 bayt) okuma ---- */
-bool arch_disk_read(uint64_t lba, void *buf);
+/* ---- Disk: tek sektör (512 bayt). disk 0 = açılış diski, 1 = kullanıcı diski ---- */
+#define SECTOR_SIZE 512
+bool arch_disk_read(int disk, uint64_t lba, void *buf);
+bool arch_disk_write(int disk, uint64_t lba, const void *buf);
 
 /* ---- Ortak kernel'in tanımladığı, mimarinin çağırdığı fonksiyonlar ---- */
 void kernel_timer_tick(void);                   /* Her zamanlayıcı kesmesinde */
+void kernel_key_pressed(uint32_t c);            /* Klavye kesmesinde: Unicode, '\n' '\b', Ctrl+C = 3 */
 uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3);
 _Noreturn void kernel_user_fault(void);         /* Kullanıcı programı işlemci hatası yaptı */
 

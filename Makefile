@@ -1,25 +1,32 @@
-# Makefile — Disk imajını (build/os.img) derler; QEMU'da çalıştırır ve sınar.
+# Makefile — Disk imajlarını derler; QEMU'da çalıştırır ve sınar.
 #
-# Disk düzeni (sektör = 512 bayt):
+# Açılış diski build/os.img (sektör = 512 bayt), her derlemede yeniden üretilir:
 #   0            stage1.bin   boot sektörü
 #   1 ..         stage2.bin   STAGE2_SECTORS sektör
 #   sonrası      kernel.bin   düz binary
-#   FS_LBA ..    disk.tar     dosya sistemi: kullanıcı programları + metin dosyaları
+#   FS_LBA ..    system.fs    "sistem" bölümü (salt okunur): programlar + fs/sistem/*
+# Kullanıcı diski kullanici.img (proje kökünde): YALNIZCA yoksa oluşturulur; make clean onu
+# silmez, yazdığın dosyalar kalıcıdır. "make disk-sifirla" ilk haline (fs/kullanici/*) döndürür.
 # Kernel  : *.c, *.asm -> .o -> (ld + linker.ld) kernel.elf -> (objcopy) kernel.bin
-# Program : user/x.c + user/ulib.c -> (ld + user.ld) x.elf -> (objcopy) build/fs/x
-# .elf dosyaları yalnızca GDB'nin sembolleri için saklanır.
+# Program : user/x.c + user/ulib.c -> (ld + user.ld) x.elf -> (objcopy) build/programs/x
+# Bölümler tools/fsutil (ana makine aracı) ile oluşturulur. .elf'ler GDB sembolleri içindir.
 
 BUILD    := build
 ARCH_DIR := arch/x86_64
 STAGE2_SECTORS := 4
-FS_LBA   := 2048                # Dosya sistemi 1 MiB'tan başlar (kernel en çok ~575 KiB)
+FS_LBA   := 2048                # Sistem bölümü 1 MiB'tan başlar (kernel en çok ~575 KiB)
+SYSTEM_BLOCKS := 2048           # 1 MiB
+USER_DISK     := kullanici.img
+USER_BLOCKS   := 8192           # 4 MiB
+FSUTIL        := $(BUILD)/fsutil
 
 KERNEL_C   := $(wildcard kernel/*.c kernel/lib/*.c $(ARCH_DIR)/*.c)
 KERNEL_ASM := $(wildcard $(ARCH_DIR)/*.asm)
 KERNEL_OBJ := $(KERNEL_C:%.c=$(BUILD)/%.o) $(KERNEL_ASM:%.asm=$(BUILD)/%.asm.o)
 
-PROGRAMS := merhaba sayac sonsuz hata
-FS_FILES := $(PROGRAMS:%=$(BUILD)/fs/%) $(patsubst fs/%,$(BUILD)/fs/%,$(wildcard fs/*))
+PROGRAMS     := merhaba selam sayac sonsuz hata kabukcuk duzenle yorumla
+SYSTEM_FILES := $(PROGRAMS:%=$(BUILD)/programs/%) $(wildcard fs/sistem/*)
+USER_FILES   := $(wildcard fs/kullanici/*)
 
 # Gömülü fontlar: console-setup-linux paketinden açılıp build/fonts/'a konur (kernel/font.c).
 FONT_SRC_DIR := /usr/share/consolefonts
@@ -44,14 +51,14 @@ CFLAGS := $(COMMON_CFLAGS) -Ikernel/include -Wmissing-prototypes \
           -fno-pie -fno-pic -mno-red-zone -fno-tree-loop-distribute-patterns
 # Programlar 512 GiB'a bağlanır; varsayılan kod modeli adresin ilk 2 GiB'ta olmasını
 # ister. -fpie ile adresler RIP'e göre hesaplanır ve her yerde çalışır.
-USER_CFLAGS := $(COMMON_CFLAGS) -Iuser -fpie
+USER_CFLAGS := $(COMMON_CFLAGS) -Iuser -fpie -fno-tree-loop-distribute-patterns
 
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 --build-id=none --no-warn-rwx-segments
 
-.PHONY: all run test clean
+.PHONY: all run test clean disk-sifirla
 .PRECIOUS: $(BUILD)/user/%.elf $(BUILD)/user/%.o  # Ara dosyaları silme (.elf: GDB sembolleri)
 
-all: $(BUILD)/os.img
+all: $(BUILD)/os.img $(USER_DISK)
 
 # ---- Kernel ----
 $(BUILD)/%.o: %.c
@@ -85,17 +92,27 @@ $(BUILD)/user/%.o: user/%.c
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(BUILD)/user/ulib.o user/user.ld
 	ld $(LDFLAGS) -T user/user.ld $(filter %.o,$^) -o $@
 
-$(BUILD)/fs/%: $(BUILD)/user/%.elf
+$(BUILD)/programs/%: $(BUILD)/user/%.elf
 	@mkdir -p $(dir $@)
 	objcopy -O binary $< $@
 
-$(BUILD)/fs/%.txt: fs/%.txt
+# Ana makine aracı: sistemin gcc'si ve libc'si ile derlenir, işletim sistemine girmez.
+$(FSUTIL): tools/fsutil.c include/fs_format.h
 	@mkdir -p $(dir $@)
-	cp $< $@
+	gcc -std=c11 -O2 -Wall -Wextra -Iinclude $< -o $@
 
-# ustar: POSIX tar biçimi (kernel/fs.c bunu okur)
-$(BUILD)/disk.tar: $(FS_FILES)
-	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/fs $(notdir $(FS_FILES))
+$(BUILD)/system.fs: $(FSUTIL) $(SYSTEM_FILES)
+	$(FSUTIL) olustur $@ $(SYSTEM_BLOCKS) $(SYSTEM_FILES)
+
+$(BUILD)/user-empty.img: $(FSUTIL) $(USER_FILES)
+	$(FSUTIL) olustur $@ $(USER_BLOCKS) $(USER_FILES)
+
+# "|" (yalnızca sıra bağımlılığı): şablon değişse de var olan kullanıcı diskine dokunulmaz.
+$(USER_DISK): | $(BUILD)/user-empty.img
+	cp $(BUILD)/user-empty.img $@
+
+disk-sifirla: $(BUILD)/user-empty.img
+	cp $< $(USER_DISK)
 
 # ---- Yükleyici ve disk imajı ----
 # Yükleyiciye parça boyutları derleme anında verilir.
@@ -105,19 +122,18 @@ $(BUILD)/%.bin: boot/%.asm $(BUILD)/kernel.bin
 	nasm -f bin -DSTAGE2_SECTORS=$(STAGE2_SECTORS) -DKERNEL_SECTORS=$(KERNEL_SECTORS) $< -o $@
 
 # İmaj 1 MiB'ın katına tamamlanır: q35 makinesinde SeaBIOS çok küçük diski okuyamıyor.
-$(BUILD)/os.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin $(BUILD)/disk.tar
+$(BUILD)/os.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin $(BUILD)/system.fs
 	cat $(filter %.bin,$^) > $@
-	@test $$(stat -c %s $@) -le $$(( $(FS_LBA) * 512 )) || { echo "HATA: kernel dosya sistemi bölgesine taşıyor"; rm $@; exit 1; }
+	@test $$(stat -c %s $@) -le $$(( $(FS_LBA) * 512 )) || { echo "HATA: kernel sistem bölümüne taşıyor"; rm $@; exit 1; }
 	truncate -s $$(( $(FS_LBA) * 512 )) $@
-	cat $(BUILD)/disk.tar >> $@
-	truncate -s %1M $@
+	cat $(BUILD)/system.fs >> $@
 
 -include $(KERNEL_OBJ:.o=.d) $(wildcard $(BUILD)/user/*.d)
 
 run: all
 	./run.sh
 
-test: all
+test: all $(BUILD)/user-empty.img
 	./run.sh --test
 
 clean:

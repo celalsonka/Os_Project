@@ -1,26 +1,30 @@
 /*
- * fs.h — Salt okunur dosya sistemi (diskteki tar arşivi).
+ * fs.h — Dosya sistemi: iki bölüm, tek biçim (include/fs_format.h).
+ *
+ *   "sistem"    : açılış diskinde (FS_LBA'dan itibaren), salt okunur — programlar, belgeler
+ *   "kullanici" : ikinci diskte, yazılabilir — kullanıcının dosyaları, kalıcı
+ * Dosyalar bütün olarak okunur ve yazılır. Ad arandığında önce kullanıcı bölümüne,
+ * sonra sistem bölümüne bakılır.
  */
 #ifndef FS_H
 #define FS_H
 
-#include <stdbool.h>
 #include <stddef.h>
-#include <stdint.h>
 
-struct file {
-    char name[100];
-    uint32_t size;
-    uint64_t lba;           /* İçeriğin diskteki ilk sektörü */
-};
+/* Bölümleri bağlar ve durumlarını yazdırır. */
+void fs_init(void);
 
-/* Arşivi diskten okuyup dosya listesini kurar; disk/arşiv yoksa false. */
-bool fs_init(void);
+/* Dosya boyutu; dosya yoksa -1. */
+long fs_size(const char *name);
 
-const struct file *fs_file(size_t i);       /* i sınır dışındaysa NULL */
-const struct file *fs_find(const char *name);
+/* En çok max bayt okur; okunan bayt sayısını, dosya yok ya da hata ise -1 döndürür. */
+long fs_read(const char *name, void *buf, size_t max);
 
-/* İçeriği heap'e okur ve sonuna '\0' koyar (metin dosyaları için); kfree ile bırakılır. */
-void *fs_read(const struct file *f);
+/* Kullanıcı bölümünde dosyayı oluşturur ya da tamamen değiştirir.
+ * Başarıda NULL, aksi halde hatanın açıklamasını döndürür. */
+const char *fs_write(const char *name, const void *data, size_t size);
+const char *fs_delete(const char *name);
+
+void fs_list(void);
 
 #endif

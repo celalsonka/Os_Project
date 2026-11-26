@@ -1,13 +1,17 @@
 /*
- * process.h — Kullanıcı programlarını (halka 3) başlatma.
+ * process.h — Kullanıcı programlarını (halka 3) başlatma ve bekleme.
  */
 #ifndef PROCESS_H
 #define PROCESS_H
 
-#include <stddef.h>
+#include <stdbool.h>
 
-/* Düz binary programı yeni bir adres alanına yükleyip görev olarak başlatır.
- * Görev numarasını, başarısızsa -1 döndürür. */
-int process_start(const char *name, const void *image, size_t size);
+/* Dosya sistemindeki programı yeni bir adres alanında başlatır; ".tr" uzantılı dosyalar
+ * "yorumla" programıyla açılır. attach: çağıran görev çocuğun çıkış kodunu bekleyecek
+ * (process_wait); false ise program sahipsizdir (arka plan). Görev no ya da -1 döndürür. */
+int process_spawn(const char *name, const char *arg, bool attach);
+
+/* Çocuk bitene kadar bekler. Çağıran ön plandaysa klavye bu sürede çocuğa geçer. */
+bool process_wait(int id, int *exit_code);
 
 #endif

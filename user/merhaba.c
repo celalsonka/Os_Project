@@ -3,8 +3,9 @@
  */
 #include "ulib.h"
 
-int main(void)
+int main(const char *arg)
 {
+    (void)arg;
     print("Merhaba! Ben kullanıcı modunda çalışan bir programım, görev numaram ");
     print_number(getpid());
     print(".\n");
