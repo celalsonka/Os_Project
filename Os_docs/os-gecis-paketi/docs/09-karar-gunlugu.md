@@ -125,7 +125,7 @@
 - Sonuçlar ve riskler: yalnızca tam sayı ve en çok 127 baytlık metin; fonksiyon/dizi yok; program en çok 1024 sözcük.
 
 ### K15 — Dosya sistemi: FAT16 (kök dizin, 8.3 adlar)
-- Tarih / Durum: 2026-11-26 / Önerildi (kullanıcı "FAT16 ya da daha iyisi" dedi)
+- Tarih / Durum: 2026-11-26 / **Kabul** (kullanıcı "FAT16 ya da daha iyisi" dedi)
 - Seçenekler: (A) kendi biçimimiz (K12) · (B) FAT16 · (C) ext2
 - Karar: **B** — belgelenmiş standart; Linux okur/yazar (`mkfs.fat`, `mcopy`, `fsck.fat`); kendi ana makine aracımız
   gereksizleşti; küme zinciri parçalanma sorununu çözer. ext2 (i-node, blok grupları) kodu birkaç kat büyütürdü.
@@ -134,7 +134,7 @@
   FAT ve kök dizin bellekte tutulur.
 
 ### K16 — OS içinde programlama: kendi C derleyicimiz (C alt kümesi → x86-64)
-- Tarih / Durum: 2026-11-26 / Önerildi (kullanıcı "kendi dilimiz olmasın, C olsun" dedi)
+- Tarih / Durum: 2026-11-26 / **Kabul** (kullanıcı "kendi dilimiz olmasın, C olsun" dedi)
 - Seçenekler: (A) c4 tarzı tek geçişli sanal makine yorumlayıcısı · (B) chibicc tarzı AST + yerel kod üreten derleyici ·
   (C) hazır derleyici taşımak (tcc, chibicc)
 - Karar: **B** — çıktı gerçek bir çalıştırılabilir dosya, çekirdek onu diğer programlar gibi halka 3'te yükler;
