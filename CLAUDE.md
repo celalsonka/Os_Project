@@ -13,14 +13,14 @@ Asıl amaç işletim sisteminin adımlarının ve işleyişinin **anlaşılması
 5. **Türkçe "neden" yorumu.** Dosya başında 2-5 satırlık amaç; önemli satırlarda *neden* (ne yaptığı koddan okunur). Yeni kavram (A20, GDT, PAE, IDT...) ilk geçtiği yerde 1-2 cümleyle açıklanır. Asm yordamlarında: girdi / çıktı / bozulan yazmaçlar.
 6. **Sihirli sayı yok.** Her donanım sabiti adlandırılır (`equ` / `#define`) ve kaynağı yorumda yazar (`; Kaynak: OSDev "A20 Line"`).
 7. **Tahminle düzeltme yok.** Hata olursa önce kanıt topla (seri log, QEMU monitörü, `-d int,cpu_reset`, GDB), nedenini açıkla, sonra düzelt (`Os_docs/os-gecis-paketi/docs/05-hata-ayiklama.md`).
-8. **Doğrulamadan "bitti" deme.** `make test` + seri log + `build/screen.png`'yi gerçekten açıp bak. Denenmeyeni "denenmedi" diye yaz; başarısızsa açıkça söyle.
+8. **Doğrulamadan "bitti" deme.** `make test` + seri log + `build/screen*.png`'yi gerçekten açıp bak. Denenmeyeni "denenmedi" diye yaz; başarısızsa açıkça söyle.
 9. **Emin olmadığın donanım ayrıntısını uydurma.** Önce `Os_docs` belgeleri, sonra OSDev wiki / Intel SDM; bulamazsan "emin değilim" de.
 10. **Başkasının kodunu kopyalama.** `Os_docs/os-gecis-paketi/referans/` dahil: oku, anla, kendi kodunu yaz; sonra `diff` ile karşılaştır. Esinlenilen kaynağı yorumda an.
 11. Gerçek disk aygıtlarına (`/dev/sd*`, `/dev/nvme*`, USB, SD kart) **asla** yazma. Proje klasörü dışını değiştirme. `sudo` şifresi girilemez: kurulum komutunu kullanıcıya ver.
 12. Kapsam koruması: yalnızca istenen aşamanın işi; ilgisiz yeniden düzenleme/biçim değişikliği yok. Yeni dosya eklemeden önce adını ve tek cümlelik amacını kullanıcıya söyle.
 
 ## Komutlar
-`make` (derle) · `make run` (pencereli QEMU) · `make test` (başsız; seri logu denetler, ekran görüntüsü alır) · `make clean`
+`make` (derle) · `make run` (pencereli QEMU) · `make test` (başsız; açılışı, klavyeyi ve font değişimini sınar, ekran görüntüsü alır) · `make clean`
 
 ## Belgeler (`Os_docs/os-gecis-paketi/docs/`)
 Bu belgeler eski UEFI kodundan **geçiş** için yazıldı; teknik içerikleri (boot süreci, tuzaklar, kaynaklar) geçerli,
