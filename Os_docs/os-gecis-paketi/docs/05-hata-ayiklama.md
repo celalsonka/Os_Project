@@ -125,5 +125,20 @@ gdb build/x86_64/kernel.elf
 4. Zaman aşımı: `TIMEOUT=120 make test` ile uzat; yavaş TCG olabilir. Ama 60 sn'de bir şey görünmüyorsa asıl sorun çoğu zaman boot'tur (§4, §6).
 5. WSL2'de KVM: `ls -l /dev/kvm`; yazılamıyorsa `run.sh` TCG'ye düşer (yavaş ama çalışır).
 
+## 8b. Pi (aarch64) ve USB'de yaşanan hatalar (2026-12-06, hepsi çözüldü)
+- **Ctrl+C'den sonra klavye susuyor** (iki kez: Pi UART ve USB). Neden: tuş işleyicisi Ctrl+C ile programı durdurur,
+  `schedule()` başka göreve geçer ve işleyici **geri dönmez**; ondan sonra gelecek iş (GIC EOI / sonraki USB rapor
+  isteği) hiç yapılmaz. Kural: donanımı yeniden kur (EOI, yeni istek) **tuşu teslim etmeden önce**.
+  Belirti seri logda: `^C`, `exit code 255`, `>` var, sonraki komutun yankısı yok.
+- **"Unknown instruction at PC 0x8000000010"** (aarch64 program). Neden: aarch64 gcc fonksiyonları 32 bayta hizalar,
+  16 baytlık başlık ile `_start` arasına dolgu girdi. Düzeltme: `ulib.o` için `-falign-functions=4`.
+  Bayrak değişince make nesneleri yeniden derlemez: `rm build/aarch64/user/*.o`. Kontrol: `objdump -d` ile ilk komut.
+- **QEMU `raspi4b`'de PL011 hiçbir şey yazmıyor:** CR'de UARTEN/TXE/RXE açılmalı (QEMU 10 bunu denetler).
+- **QEMU SD kartı EMMC'de (`0xFE300000`), gerçek Pi 4 EMMC2'de (`0xFE340000`)**: sürücü ikisini de dener.
+- **`qemu-aarch64` (kullanıcı modu) kurulu değil**: aarch64 programları ana makinede çalışmaz; `cc` aarch64 çıktısı
+  ana makinede yalnızca `aarch64-linux-gnu-objdump -D -b binary -m aarch64` ile incelenir, asıl test OS içinde.
+- Gerçek Pi'de ilk açılışta bakılacaklar (QEMU firmware'i çalıştırmadığı için sınanmadı): `config.txt`, GIC'in
+  firmware tarafından açık bırakılması (`enable_gic`), UART saati (`init_uart_clock`), EMMC2, dtb dosya adı.
+
 ## 9. Hata raporu biçimi (kullanıcıya)
 **Belirti** (ne gördün; log/ekran) → **Neden** (kanıtla: hangi komutun çıktısı) → **Düzeltme** (hangi dosya, hangi satır, neden) → **Doğrulama** (hangi test geçti). Kanıtsız "şu olabilir" ile kod değiştirme.
