@@ -13,15 +13,15 @@ Asıl amaç işletim sisteminin adımlarının ve işleyişinin **anlaşılması
 5. **OS'in her parçası İngilizce** (kod, yorumlar, ekran mesajları, komutlar, program adları); bu belgeler ve kullanıcıyla konuşma Türkçe. Yorumlar *neden* der: dosya başında 2-5 satırlık amaç, önemli satırlarda gerekçe. Yeni kavram (A20, GDT, PAE, IDT...) ilk geçtiği yerde 1-2 cümleyle açıklanır. Asm yordamlarında: in / out / clobbers.
 6. **Sihirli sayı yok.** Her donanım sabiti adlandırılır (`equ` / `#define`) ve kaynağı yorumda yazar (`; Source: OSDev "A20 Line"`).
 7. **Tahminle düzeltme yok.** Hata olursa önce kanıt topla (seri log, QEMU monitörü, `-d int,cpu_reset`, GDB), nedenini açıkla, sonra düzelt (`Os_docs/os-gecis-paketi/docs/05-hata-ayiklama.md`).
-8. **Doğrulamadan "bitti" deme.** `make test` + seri log + `build/screen*.png`'yi gerçekten açıp bak. Denenmeyeni "denenmedi" diye yaz; başarısızsa açıkça söyle.
+8. **Doğrulamadan "bitti" deme.** `make test` + seri log + `build/<arch>/screen*.png`'yi gerçekten açıp bak. Denenmeyeni "denenmedi" diye yaz; başarısızsa açıkça söyle.
 9. **Emin olmadığın donanım ayrıntısını uydurma.** Önce `Os_docs` belgeleri, sonra OSDev wiki / Intel SDM; bulamazsan "emin değilim" de.
 10. **Başkasının kodunu kopyalama.** `Os_docs/os-gecis-paketi/referans/` dahil: oku, anla, kendi kodunu yaz; sonra `diff` ile karşılaştır. Esinlenilen kaynağı yorumda an.
 11. Gerçek disk aygıtlarına (`/dev/sd*`, `/dev/nvme*`, USB, SD kart) **asla** yazma. Proje klasörü dışını değiştirme. `sudo` şifresi girilemez: kurulum komutunu kullanıcıya ver.
 12. Kapsam koruması: yalnızca istenen aşamanın işi; ilgisiz yeniden düzenleme/biçim değişikliği yok. Yeni dosya eklemeden önce adını ve tek cümlelik amacını kullanıcıya söyle.
 
 ## Komutlar
-`make` (derle) · `make run` (pencereli QEMU) · `make test` (önce `make test-cc`: derleyici testleri ana makinede; sonra QEMU'da uçtan uca test, ekran görüntüleri) · `make clean` · `make reset-disk` (kalıcı kullanıcı diskini `user.img` ilk haline döndürür)
-Gerekenler: `gcc binutils nasm make qemu-system-x86 dosfstools mtools console-setup-linux`
+`make [ARCH=aarch64]` (derle; varsayılan x86_64) · `make [ARCH=aarch64] run` (pencereli QEMU) · `make test` (önce `make test-cc`: derleyici testleri ana makinede; sonra **her iki mimaride** QEMU'da uçtan uca test, ekran görüntüleri) · `make clean` · `make reset-disk` (kalıcı kullanıcı diskini `user.img` ilk haline döndürür)
+Gerekenler: `gcc binutils nasm make qemu-system-x86 dosfstools mtools console-setup-linux gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm`
 
 ## Belgeler (`Os_docs/os-gecis-paketi/docs/`)
 Bu belgeler eski UEFI kodundan **geçiş** için yazıldı; teknik içerikleri (boot süreci, tuzaklar, kaynaklar) geçerli,

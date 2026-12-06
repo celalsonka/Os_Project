@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# run.sh — Runs the OS in QEMU.
-#   ./run.sh         with a window (make run): boot disk build/os.img + user disk user.img
-#   ./run.sh --test  headless (make test): tests the system end to end by sending keys
-#                    through the QEMU monitor. Uses a FRESH copy of the user disk (user.img
-#                    is not touched) and boots twice to test that files persist.
-#                    Screenshots: build/screen1..4.png
+# run.sh — Runs the x86_64 OS in QEMU (called by make run / make test).
+#   run.sh         with a window (make run): boot disk build/x86_64/os.img + user disk user.img
+#   run.sh --test  headless (make test): tests the system end to end by sending keys
+#                  through the QEMU monitor. Uses a FRESH copy of the user disk (user.img
+#                  is not touched) and boots twice to test that files persist.
+#                  Screenshots: build/x86_64/screen1..4.png
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."          # The project root
 
-BUILD=build
+BUILD=build/x86_64
 [ -f $BUILD/os.img ] || { echo "Run 'make' first."; exit 1; }
 
 # Hardware acceleration (KVM) if /dev/kvm is writable, otherwise software emulation (TCG).

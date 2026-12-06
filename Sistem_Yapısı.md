@@ -8,8 +8,8 @@ kernel'in kütüphanesi tamamen bizim kodumuzdur. Önceki UEFI/gnu-efi sürümü
 ## Hedef platform
 | Platform | Mimari | Durum |
 |---|---|---|
-| **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif |
-| Raspberry Pi | aarch64 | **Askıda** — model ve boot yöntemi kararlaştırılmadı; Pi'ye özgü kod yazılmaz |
+| **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif, **referans platform** (K18) |
+| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | Taşınıyor: önce QEMU `raspi4b`, sonra donanım |
 
 ## Durum
 Aşamalara esnek bakılıyor: kullanıcı birkaç aşamayı tek seferde isteyebilir. Yine de her iş paketi
@@ -39,6 +39,12 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       programların C kütüphanesi `fs/system/libc.c` (printf, malloc...), `cc` ile derlenir; `x.c` yazınca derle+çalıştır
 - [x] Komut satırı: `help clear echo[>file] mem screen font uptime ls cat rm cp run ps kill divzero`; yerleşik
       olmayan her sözcük program adıdır, sonuna `&` arka planda çalıştırır
+
+**Pi 4 taşıması** (K18-K21; kullanıcı tek seferde istedi, her paket ayrı commit, x86 `make test` hiç bozulmaz)
+- [x] A yorum düzeltmeleri · [x] 0 kararlar + `ARCH` altyapısı
+- [ ] 1 aarch64 açılışı + PL011 UART · [ ] 2 istisnalar, GIC-400, generic timer · [ ] 3 mailbox → `boot_info`, HDMI ekran
+- [ ] 4 MMU, heap, görevler · [ ] 5 EL0 + `svc`, programlar, SD kart + FAT, UART klavye · [ ] 6 UART zincirleme yükleyici
+- [ ] 7 `cc` aarch64 arka ucu · [ ] 8 **USB klavye** (xHCI + HID; Pi'de PCIe + VL805) — kesin yapılacak
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
@@ -157,7 +163,8 @@ Os_docs/      planlama belgeleri ve referans uygulama (salt okunur kaynak)
 build/        çıktılar (git'e girmez): os.img, kernel.elf, user/*.elf, programs/, system.fs, user-empty.img,
               test-disk.img, cctest/, serial*.log, screen1..4.png              user.img: kalıcı kullanıcı diski
 ```
-Tek mimari varken `ARCH` / `config.mk` gibi çoklu mimari altyapısı **kurulmaz**; ortak/mimariye özel ayrımı korunur.
+İki mimari: `make ARCH=x86_64|aarch64` (varsayılan x86_64), çıktılar `build/<arch>/`, mimariye özgü kurallar
+`arch/<arch>/arch.mk` (K20). Ortak koda `#ifdef` serpiştirilmez; fark `arch.h` arkasında kalır.
 
 ## Mimari kararlar
 - BIOS + kendi iki aşamalı NASM yükleyicimiz; gerekçe `Os_docs/.../docs/02` §2 ve `docs/09` K1.

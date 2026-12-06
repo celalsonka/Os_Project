@@ -77,7 +77,7 @@
 - Yeniden değerlendirme: test süresi veya hızlı hata yakalama sorun olduğunda.
 
 ### K9 — Raspberry Pi / aarch64: askıda
-- Durum: Kabul (kullanıcının mevcut kararı)
+- Durum: **Yerine geçildi (K18)** — 2026-12-06'da model seçildi
 - Karar: Pi modeli ve açılış yöntemi belirlenene kadar Pi'ye özgü kod yazılmaz. `boot_info` firmware'den bağımsız tutulur; ileride sürüm 3'te `dtb` eklenir.
 
 ### K10 — Bekleme modeli: kanal üzerinde block/wake (xv6 sleep/wakeup)
@@ -148,6 +148,46 @@
 - Tarih / Durum: 2026-11-26 / Kabul (kullanıcının isteği)
 - Karar: kod, yorumlar, ekran mesajları, komutlar ve program adları İngilizce; proje belgeleri (`CLAUDE.md`,
   `Sistem_Yapısı.md`, `Os_docs`) Türkçe. Türkçe Q klavye düzeni ve UTF-8 desteği özellik olarak kaldı.
+
+### K18 — İkinci hedef: Raspberry Pi 4 Model B; x86_64/QEMU referans platform olarak kalır
+- Tarih / Durum: 2026-12-06 / **Kabul** (kullanıcının isteği)
+- Soru: Pi'ye geçerken test edilebilir QEMU sürümü korunacak mı?
+- Seçenekler: (A) yalnızca Pi, UART konsolu · (B) iki mimari tam eşitlikte · (C) tek ortak çekirdek, iki mimari;
+  x86 referans, Pi kapsamı bilinçli olarak sınırlı ve adım adım genişler
+- Karar: **C** — ortak kod zaten `arch.h` ve `boot_info` arkasında; x86 `make test` her değişiklikte ortak kodu sınar.
+- Neden: x86 otomatik testi (tuş gönderme, ekran görüntüsü, fsck) en değerli güvence; gerçek donanımda hata ayıklama
+  yavaş; Pi kodu da önce QEMU `raspi4b` ile sınanır (UART, GIC-400, mailbox/framebuffer, SDHCI taklit ediliyor,
+  `info qtree` ile görüldü; PCIe/xHCI yok).
+- Sonuçlar ve riskler: `arch/aarch64/` x86 katmanı kadar yeni kod; QEMU'nun taklit etmediği şeyler (PCIe, VL805,
+  önbellek tutarlılığı, gerçek saat hızları) yalnızca donanımda doğrulanabilir.
+- Yeniden değerlendirme: Pi gerçek donanımda ilk kez açıldığında.
+
+### K19 — Pi açılışı: kapalı GPU firmware'i BIOS'un karşılığıdır; hazır bootloader yok
+- Tarih / Durum: 2026-12-06 / **Kabul**
+- Soru: Pi'de BIOS yok; çekirdeği kim yükleyecek?
+- Seçenekler: (A) Pi firmware'i (`start4.elf`, `fixup4.dat`, `config.txt`) doğrudan `kernel8.img`'i yükler ·
+  (B) U-Boot · (C) kendi ikinci aşama yükleyicimiz
+- Karar: **A** — firmware kaçınılmaz (GPU önce o çalışır; donanımı o açar), x86'daki BIOS'un yerini tutar; U-Boot
+  kural 1'e aykırı; C'de yüklenecek bir şey kalmıyor (firmware zaten FAT'ten dosya okuyor).
+- Sonuçlar ve riskler: firmware dosyaları depoya girmez, derlemede `raspberrypi/firmware` deposundan `build/` altına
+  indirilir. `boot_info`'yu çekirdeğin `arch/aarch64` kısmı mailbox'tan kendisi doldurur (x86'da Stage 2'nin işi).
+
+### K20 — İki mimari için derleme: `ARCH` değişkeni, çapraz derleyici
+- Tarih / Durum: 2026-12-06 / **Kabul**
+- Karar: `make ARCH=x86_64|aarch64` (varsayılan x86_64), çıktılar `build/<arch>/`; mimariye özgü kurallar
+  `arch/<arch>/arch.mk` içinde. aarch64 için Ubuntu'nun `aarch64-linux-gnu-gcc` + `ld` + `objcopy` (çapraz derleyici;
+  kütüphane değil, kural 1'e uygun) ve GNU `as` (`.S`; NASM ARM'ı desteklemez). "Ayrı cross-compiler yok" kuralı
+  tek mimari içindi, bununla yerine geçildi. `make test` her iki mimariyi de sınar.
+
+### K21 — Pi kapsamı ve sırası
+- Tarih / Durum: 2026-12-06 / **Kabul**
+- Karar:
+  - Klavye önce UART (seri terminalden UTF-8), **sonra mutlaka USB klavye** (PCIe → VL805 xHCI → USB → HID).
+  - Disk: SD kart (EMMC2, SDHCI). Planda önce RAM diski vardı; QEMU `raspi4b` SDHCI'yi taklit ettiği için doğrudan
+    SD sürücüsü yazıldı (geçici RAM disk kodu yazılıp atılmasın diye, kural 2).
+  - `cc` için aarch64 arka ucu; ön uç (sözcükleyici, ayrıştırıcı) ortak.
+  - Çok çekirdek (SMP) yok: Pi'nin 4 çekirdeğinden yalnızca 0 çalışır.
+  - RAM: yalnızca firmware'in mailbox ile bildirdiği ilk bölge (~1 GiB altı); daha fazlası için DTB okumak gerekir.
 
 ## 4. Aşama notu şablonu (`docs/asamalar/NN-ad.md`)
 Her aşama sonunda Claude (kullanıcı onayladıktan sonra) **1-2 sayfalık** bir not yazar. Tez bölümünün iskeleti olarak tasarlandı. Dosya adı `docs/asamalar/05-gdt-idt.md` gibi. Dil: Türkçe, açık, süssüz.
