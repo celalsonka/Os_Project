@@ -20,7 +20,7 @@ Asıl amaç işletim sisteminin adımlarının ve işleyişinin **anlaşılması
 12. Kapsam koruması: yalnızca istenen aşamanın işi; ilgisiz yeniden düzenleme/biçim değişikliği yok. Yeni dosya eklemeden önce adını ve tek cümlelik amacını kullanıcıya söyle.
 
 ## Komutlar
-`make [ARCH=aarch64]` (derle; varsayılan x86_64) · `make [ARCH=aarch64] run` (pencereli QEMU) · `make test` (önce `make test-cc`: derleyici testleri ana makinede; sonra **her iki mimaride** QEMU'da uçtan uca test, ekran görüntüleri) · `make clean` · `make reset-disk` (kalıcı kullanıcı diskini `user.img` ilk haline döndürür)
+`make [ARCH=aarch64]` (derle; varsayılan x86_64) · `make [ARCH=aarch64] run` (pencereli QEMU) · `make test` (önce `make test-cc`: derleyici testleri ana makinede; sonra **her iki mimaride** QEMU'da uçtan uca test, ekran görüntüleri) · `make clean` · `make reset-disk` (kalıcı kullanıcı diskini `user.img` ilk haline döndürür) · `USB=1 make run` (x86, yalnızca USB klavye) · `make ARCH=aarch64 sdcard` (gerçek Pi için kart imajı; karta kullanıcı yazar) · `make ARCH=aarch64 send DEV=/dev/ttyUSB0` (zincirleme yükleyiciye çekirdek gönder)
 Gerekenler: `gcc binutils nasm make qemu-system-x86 dosfstools mtools console-setup-linux gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm`
 
 ## Belgeler (`Os_docs/os-gecis-paketi/docs/`)

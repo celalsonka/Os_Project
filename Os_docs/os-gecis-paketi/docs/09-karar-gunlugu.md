@@ -188,6 +188,21 @@
   - `cc` için aarch64 arka ucu; ön uç (sözcükleyici, ayrıştırıcı) ortak.
   - Çok çekirdek (SMP) yok: Pi'nin 4 çekirdeğinden yalnızca 0 çalışır.
   - RAM: yalnızca firmware'in mailbox ile bildirdiği ilk bölge (~1 GiB altı); daha fazlası için DTB okumak gerekir.
+  - UART zincirleme yükleyici: kendi protokolümüz ("BOOT" + boyut + imaj + toplam), bağımsız bir asm programı
+    (`arch/aarch64/loader/loader.S`); çekirdek kimin yüklediğini bilmez.
+
+### K22 — USB klavye: ortak kodda xHCI, kesme yerine yoklama, önce x86'da
+- Tarih / Durum: 2026-12-06 / **Kabul**
+- Soru: USB klavye nerede ve nasıl yazılsın? Pi'de USB, PCIe arkasındaki VL805 xHCI denetleyicisinde.
+- Seçenekler: (A) yalnızca Pi için, donanımda deneyerek · (B) xHCI + USB + HID ortak kodda (`kernel/usb.c`), yalnızca
+  PCI erişimi mimariye özel; önce x86 QEMU'da (`qemu-xhci` + `usb-kbd`) sınanır
+- Karar: **B**. Olaylar her saat tikinde (100 Hz) yoklanır: MSI/IOAPIC ve Pi'de PCIe kesme yönlendirmesi gerekmez,
+  gecikme en çok 10 ms. Yalnızca ilk klavye, hub yok, tuş tekrarı yok. Tuş konumu PS/2 "set 1" numarasına çevrilir,
+  Türkçe Q tablosu (`kernel/keymap.c`) iki sürücüde ortak.
+- Sonuçlar ve riskler: Pi tarafı eksik — BCM2711 PCIe denetleyicisinin kurulumu ve VL805 firmware'inin yüklenmesi
+  (mailbox) yalnızca gerçek donanımda sınanabilir, ayrıntıları kaynaktan doğrulanmadan yazılmadı (kural 9);
+  `arch/aarch64/pci.c` şimdilik "cihaz yok" döner. Pi'de DMA önbellek tutarlılığı (xHCI'nin yazdığı halkalar) da o
+  zaman ele alınmalı: x86'da donanım tutarlı, Pi'de değil.
 
 ## 4. Aşama notu şablonu (`docs/asamalar/NN-ad.md`)
 Her aşama sonunda Claude (kullanıcı onayladıktan sonra) **1-2 sayfalık** bir not yazar. Tez bölümünün iskeleti olarak tasarlandı. Dosya adı `docs/asamalar/05-gdt-idt.md` gibi. Dil: Türkçe, açık, süssüz.

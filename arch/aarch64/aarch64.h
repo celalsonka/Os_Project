@@ -54,13 +54,6 @@ static inline uint64_t dcache_line(void)
     return 4ULL << ((read_sysreg(ctr_el0) >> 16) & 0xF);
 }
 
-/* Busy-waits about n CPU cycles (devices that need a pause after a register write). */
-static inline void delay_cycles(uint64_t n)
-{
-    while (n--)
-        __asm__ volatile("nop");
-}
-
 void exception_init(void);
 void mailbox_boot_info(struct boot_info *bi, struct mem_region *region);
 uint32_t mailbox_clock_rate(uint32_t clock_id);
