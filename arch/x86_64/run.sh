@@ -22,8 +22,13 @@ qemu_args() {
          -drive format=raw,if=ide,index=1,file="$1"
 }
 
+# Only a USB keyboard: an xHCI controller with a USB keyboard on it, and no PS/2 controller
+# (i8042=off), so every key must come through kernel/usb.c.
+USB_ONLY="-M pc,i8042=off -device qemu-xhci -device usb-kbd"
+
 if [ "${1:-}" != "--test" ]; then
-    exec qemu-system-x86_64 $(qemu_args user.img) -serial stdio
+    # USB=1 make run: type on the USB keyboard instead of the PS/2 one
+    exec qemu-system-x86_64 $(qemu_args user.img) $([ "${USB:-}" = 1 ] && echo $USB_ONLY) -serial stdio
 fi
 
 # ---------------- Headless test ----------------
@@ -31,11 +36,12 @@ DISK=$BUILD/test-disk.img
 cp $BUILD/user-empty.img $DISK
 rm -f $BUILD/screen*.png $BUILD/serial*.log
 
-# start <session>: starts QEMU; its monitor (sendkey, screendump, quit) is fed from fd 3.
+# start <session> [more QEMU arguments]: starts QEMU; its monitor (sendkey, screendump, quit)
+# is fed from fd 3.
 start() {
     SERIAL=$BUILD/serial$1.log
     rm -f "$SERIAL"         # A stale "Kernel ready" must not fool us: keys sent during boot are lost
-    exec 3> >(exec qemu-system-x86_64 $(qemu_args $DISK) -display none \
+    exec 3> >(exec qemu-system-x86_64 $(qemu_args $DISK) ${2:-} -display none \
                 -serial file:"$SERIAL" -monitor stdio > $BUILD/monitor$1.log 2>&1)
     wait_for "Kernel ready" 60
 }
@@ -171,13 +177,23 @@ screenshot 2
 stop
 
 # 6) Persistence and file system integrity: checked on the host with the standard Linux
-#    tools, then QEMU boots again from the same disk
+#    tools, then QEMU boots again from the same disk. This time the only keyboard is a USB
+#    keyboard: everything below is typed through the xHCI driver.
 fsck.fat -n $DISK > /dev/null || { echo "FAILED: fsck.fat reports errors"; fsck.fat -n $DISK; exit 1; }
 mtype -i $DISK ::test.c | grep -q 'printf("sum=%d' || { echo "FAILED: test.c not readable on the host"; exit 1; }
-start 2
+start 2 "$USB_ONLY"
+grep -aq "^USB: keyboard on port" "$SERIAL" || fail "no USB keyboard found"
 run "ls" "  test "
 run "test" "sum=55"
 echo "6 persistence ok: the compiled program survives a reboot; fsck.fat finds no errors"
+type_text "echo ğüşıöç "
+keys shift-bracket_left shift-bracket_right shift-semicolon shift-apostrophe shift-comma \
+     shift-dot spc alt_r-7 x alt_r-0 spc caps_lock i caps_lock ret
+wait_for "ğüşıöç ĞÜŞİÖÇ {x} I"
+run "spin" "spin: entering an endless loop"
+keys ctrl-c
+wait_for "\\[spin\\] exit code 255"
+echo "6b USB keyboard ok: Turkish Q, Shift, AltGr, Caps Lock and Ctrl+C through xHCI"
 screenshot 3
 
 # 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)

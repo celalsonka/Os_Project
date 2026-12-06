@@ -40,6 +40,7 @@ enum map_flags {
     MAP_EXEC        = 1 << 1,
     MAP_USER        = 1 << 2,           /* Accessible to user programs */
     MAP_FRAMEBUFFER = 1 << 3,           /* Write-combining (video memory) */
+    MAP_DEVICE      = 1 << 4,           /* Device registers: not cached, accesses in order */
 };
 void arch_paging_init(const struct boot_info *bi);
 bool arch_map(uint64_t space, uint64_t virt, uint64_t phys, int flags);
@@ -63,6 +64,11 @@ _Noreturn void arch_enter_user(uint64_t entry, uint64_t user_stack, uint64_t arg
 bool arch_disk_read(int disk, uint64_t lba, void *buf);
 bool arch_disk_write(int disk, uint64_t lba, const void *buf);
 bool arch_disk_flush(int disk);         /* Write barrier: earlier writes are now durable */
+
+/* ---- PCI configuration space: 256 bytes of set-up registers per device function, found by
+ * bus / slot / function number. A missing device reads as 0xFFFFFFFF. ---- */
+uint32_t arch_pci_read(uint32_t bus, uint32_t slot, uint32_t func, uint32_t offset);
+void arch_pci_write(uint32_t bus, uint32_t slot, uint32_t func, uint32_t offset, uint32_t value);
 
 /* ---- Defined by the portable kernel, called by the architecture code ---- */
 _Noreturn void kernel_main(struct boot_info *bi);    /* After the architecture's start-up code */

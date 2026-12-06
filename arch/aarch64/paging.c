@@ -108,7 +108,8 @@ bool arch_map(uint64_t space, uint64_t virt, uint64_t phys, int flags)
 {
     bool exec = flags & MAP_EXEC, user = flags & MAP_USER;
     uint64_t entry = phys | PTE_VALID | PTE_PAGE | PTE_AF | PTE_INNER_SHARE |
-                     PTE_ATTR(flags & MAP_FRAMEBUFFER ? ATTR_NONCACHED : ATTR_NORMAL) |
+                     PTE_ATTR(flags & MAP_DEVICE ? ATTR_DEVICE :
+                              flags & MAP_FRAMEBUFFER ? ATTR_NONCACHED : ATTR_NORMAL) |
                      (flags & MAP_WRITE ? 0 : PTE_READ_ONLY) | (user ? PTE_EL0 : 0) |
                      (exec && !user ? 0 : PTE_PXN) | (exec && user ? 0 : PTE_UXN);
     return set_entry(space, virt, entry);

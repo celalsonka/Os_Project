@@ -5,7 +5,7 @@
  *   serial port, screen      -> so that errors can be seen
  *   GDT/IDT/PIC (arch_init)  -> CPU exceptions are reported from now on
  *   PMM -> paging -> heap -> tasks (each one builds on the previous)
- *   self-tests, disks, enable interrupts -> command line (continues as the "shell" task)
+ *   self-tests, disks, USB keyboard, enable interrupts -> command line (the "shell" task)
  */
 #include <stddef.h>
 
@@ -22,6 +22,7 @@
 #include "selftest.h"
 #include "shell.h"
 #include "task.h"
+#include "usb.h"
 
 /* The boot_info layout must match the BI_* constants in boot/stage2.asm. */
 _Static_assert(offsetof(struct boot_info, version) == 8, "BI_VERSION");
@@ -76,6 +77,7 @@ void kernel_main(struct boot_info *bi)
     kprintf("Memory: %lu MiB free; interrupts, paging, heap and tasks ready\n",
             pmm_free_pages() * PAGE_SIZE / (1024 * 1024));
     fs_init();
+    usb_init();
     arch_enable_interrupts();
     kprintf("Kernel ready.\n");
     shell_run(bi);

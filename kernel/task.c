@@ -20,6 +20,7 @@
 #include "heap.h"
 #include "kprintf.h"
 #include "panic.h"
+#include "usb.h"
 
 #define STACK_SIZE  (16 * 1024)
 #define TIME_SLICE  5               /* ticks = 50 ms */
@@ -137,6 +138,7 @@ static void schedule(void)
 void kernel_timer_tick(void)
 {
     ticks++;
+    usb_poll();                         /* The USB keyboard is polled, not interrupt driven */
     struct task *t = current;
     do {
         if (t->state == TASK_SLEEPING && t->wake_tick <= ticks)

@@ -24,6 +24,7 @@
 #define PTE_WRITE   (1ULL << 1)
 #define PTE_USER    (1ULL << 2)
 #define PTE_PWT     (1ULL << 3)     /* On a 4 KiB page: bit 0 of the PAT index -> PAT[1] */
+#define PTE_PCD     (1ULL << 4)     /* Bit 1 of the PAT index: PCD + PWT -> PAT[3] = uncached */
 #define PTE_NX      (1ULL << 63)
 #define PTE_ADDR    0x000FFFFFFFFFF000ULL
 
@@ -79,7 +80,7 @@ bool arch_map(uint64_t space, uint64_t virt, uint64_t phys, int flags)
         return false;
     *pte = phys | PTE_PRESENT | (flags & MAP_WRITE ? PTE_WRITE : 0) |
            (flags & MAP_USER ? PTE_USER : 0) | (flags & MAP_EXEC ? 0 : nx_bit) |
-           (flags & MAP_FRAMEBUFFER ? PTE_PWT : 0);
+           (flags & MAP_FRAMEBUFFER ? PTE_PWT : 0) | (flags & MAP_DEVICE ? PTE_PCD | PTE_PWT : 0);
     if (root == read_cr3())             /* Drop the stale translation from the CPU's cache (TLB) */
         __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
     return true;
