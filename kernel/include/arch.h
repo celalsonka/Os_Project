@@ -62,6 +62,7 @@ bool arch_disk_write(int disk, uint64_t lba, const void *buf);
 bool arch_disk_flush(int disk);         /* Write barrier: earlier writes are now durable */
 
 /* ---- Defined by the portable kernel, called by the architecture code ---- */
+_Noreturn void kernel_main(struct boot_info *bi);    /* After the architecture's start-up code */
 void kernel_timer_tick(void);                   /* On every timer interrupt */
 void kernel_key_pressed(uint32_t c);            /* On a key press: Unicode, '\n' '\b', Ctrl+C = 3 */
 uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3);

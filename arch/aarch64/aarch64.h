@@ -1,0 +1,57 @@
+/*
+ * aarch64.h — Internal header of the aarch64 / Raspberry Pi 4 layer (used only in arch/aarch64/).
+ *
+ * Memory-mapped I/O: on ARM there are no in/out ports; every device register is an address.
+ * The BCM2711 (the Pi 4's chip) puts its peripherals at 0xFE000000 ("low peripheral" mode, the
+ * firmware's default) and the ARM-local ones, e.g. the GIC, at 0xFF800000.
+ * Sources: BCM2711 ARM Peripherals datasheet, section 1.2; ARM Architecture Reference
+ * Manual for A-profile (ARM ARM), chapter D1 (exceptions) and D8 (MMU).
+ */
+#ifndef ARCH_AARCH64_H
+#define ARCH_AARCH64_H
+
+#include <stdint.h>
+
+#include "boot_info.h"
+
+#define PERIPHERAL_BASE 0xFE000000ULL           /* BCM2711 datasheet 1.2.4 (low peripheral mode) */
+#define PERIPHERAL_END  0x100000000ULL          /* ... up to 4 GiB: peripherals + ARM-local (GIC) */
+#define GPIO_BASE       (PERIPHERAL_BASE + 0x200000)
+
+/* Registers saved on an exception, in the order vectors.S stores them (struct layout =
+ * stack layout). x0-x30 + the user stack pointer + where to return (ELR) and the saved
+ * processor state (SPSR). */
+struct regs {
+    uint64_t x[31];
+    uint64_t sp_el0;
+    uint64_t elr;
+    uint64_t spsr;
+};
+
+static inline uint32_t mmio_read(uint64_t addr)
+{
+    return *(volatile uint32_t *)addr;
+}
+
+static inline void mmio_write(uint64_t addr, uint32_t value)
+{
+    *(volatile uint32_t *)addr = value;
+}
+
+/* Reads/writes a system register by name, e.g. read_sysreg(esr_el1). */
+#define read_sysreg(name) ({                                    \
+    uint64_t v_;                                                \
+    __asm__ volatile("mrs %0, " #name : "=r"(v_));              \
+    v_;                                                         \
+})
+#define write_sysreg(name, value) \
+    __asm__ volatile("msr " #name ", %0" : : "r"((uint64_t)(value)) : "memory")
+
+/* Busy-waits about n CPU cycles (devices that need a pause after a register write). */
+static inline void delay_cycles(uint64_t n)
+{
+    while (n--)
+        __asm__ volatile("nop");
+}
+
+#endif

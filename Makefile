@@ -175,6 +175,7 @@ $(BUILD)/user-empty.img: $(USER_FILES)
 # code must not break either of them. $(MAKE) runs make again with another ARCH.
 test: test-cc
 	$(MAKE) ARCH=x86_64 test-arch
+	$(MAKE) ARCH=aarch64 test-arch
 
 # The compiler is tested on the build machine first (fast, precise errors), then the OS.
 test-cc:

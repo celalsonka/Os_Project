@@ -33,8 +33,6 @@ _Static_assert(offsetof(struct boot_info, mem_region_count) == 56, "BI_MEM_COUNT
 _Static_assert(offsetof(struct boot_info, mem_map) == 64, "BI_MEM_MAP");
 _Static_assert(sizeof(struct mem_region) == 24, "an E820 entry is 24 bytes");
 
-_Noreturn void kernel_main(struct boot_info *bi);
-
 static void print_banner(void)
 {
     const char *title = "A from-scratch OS (x86_64, BIOS)";
