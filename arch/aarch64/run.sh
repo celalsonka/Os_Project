@@ -11,9 +11,9 @@ cd "$(dirname "$0")/../.."          # The project root
 BUILD=build/aarch64
 [ -f $BUILD/sd.img ] || { echo "Run 'make ARCH=aarch64' first."; exit 1; }
 
-# qemu_args <sd card image>
+# qemu_args <sd card image> [program started at 0x80000, default kernel8.img]
 qemu_args() {
-    echo -M raspi4b -kernel $BUILD/kernel8.img -drive if=sd,format=raw,file="$1"
+    echo -M raspi4b -kernel ${2:-$BUILD/kernel8.img} -drive if=sd,format=raw,file="$1"
 }
 
 if [ "${1:-}" != "--test" ]; then
@@ -26,7 +26,7 @@ DISK=$BUILD/test-sd.img
 cp $BUILD/sd.img $DISK
 rm -f $BUILD/screen*.png $BUILD/serial*.log
 
-# start <session>: starts QEMU. Its serial port is a pair of named pipes (fifos):
+# start <session> [program] [first line to wait for]: starts QEMU. Its serial port is a pair of named pipes (fifos):
 # writing to serial.in types on the Pi's UART, everything the Pi sends goes to serial<n>.log.
 # The QEMU monitor (screendump, quit) is fed from fd 3, the serial input from fd 4.
 start() {
@@ -35,11 +35,11 @@ start() {
     rm -f "$SERIAL" $PIPE.in $PIPE.out
     mkfifo $PIPE.in $PIPE.out
     cat $PIPE.out > "$SERIAL" &
-    exec 3> >(exec qemu-system-aarch64 $(qemu_args $DISK) -display none \
+    exec 3> >(exec qemu-system-aarch64 $(qemu_args $DISK ${2:-}) -display none \
                 -chardev pipe,id=uart,path=$PIPE -serial chardev:uart \
                 -monitor stdio > $BUILD/monitor$1.log 2>&1)
     exec 4> $PIPE.in
-    wait_for "Kernel ready" 90
+    wait_for "${3:-Kernel ready}" 90
 }
 
 stop() {
@@ -154,5 +154,14 @@ run "fault" "EXCEPTION: Data abort.*address 0x0"
 wait_for "PANIC: CPU exception in the kernel"
 echo "7 exception handler ok"
 screenshot 3
+stop
+
+# 8) UART chain loader: QEMU starts loader.img, the kernel arrives over the serial port
+start 3 $BUILD/loader.img "loader: ready"
+arch/aarch64/loader/send-kernel.sh $BUILD/kernel8.img $BUILD/serial-pipe.in > /dev/null
+wait_for "loader: OK"
+wait_for "Kernel ready" 90
+run "hello" "Hello! I am a program running in user mode"
+echo "8 UART chain loader ok"
 stop
 echo "PASSED. Screenshots: $BUILD/screen1..3.png"

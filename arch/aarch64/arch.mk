@@ -22,8 +22,12 @@ USER_KIB   := 16384
 USER_LBA   := $(shell echo $$(( $(FS_LBA) + $(SYSTEM_KIB) * 2 )))
 # QEMU accepts only SD card images whose size is a power of two
 SD_MIB     := 64
-ARCH_SYSTEM_FILES := $(BUILD)/kernel8.img $(ARCH_DIR)/config.txt
-IMAGE      := $(BUILD)/kernel8.img $(BUILD)/sd.img
+ARCH_SYSTEM_FILES := $(BUILD)/kernel8.img $(BUILD)/loader.img $(ARCH_DIR)/config.txt
+# The UART chain loader (loader/) is linked at the address it copies itself to
+LOADER_ADDRESS := 0x2000000
+# The serial port of "make ARCH=aarch64 send" (WSL2: pass the USB adapter in with usbipd-win)
+DEV ?= /dev/ttyUSB0
+IMAGE      := $(BUILD)/kernel8.img $(BUILD)/loader.img $(BUILD)/sd.img
 
 # -mbranch-protection=none : turn off the distribution's default pointer authentication / BTI
 #                            instructions (the counterpart of x86's endbr64)
@@ -37,11 +41,19 @@ ARCH_CFLAGS := -mstrict-align
 FIRMWARE_URL := https://raw.githubusercontent.com/raspberrypi/firmware/master/boot
 FIRMWARE := $(addprefix $(BUILD)/firmware/,start4.elf fixup4.dat bcm2711-rpi-4-b.dtb)
 
-.PHONY: sdcard
+.PHONY: sdcard send
 
 # kernel8.img: the file name the Pi firmware looks for when booting a 64-bit kernel.
 $(BUILD)/kernel8.img: $(BUILD)/kernel.bin
 	cp $< $@
+
+# The loader is a program of its own (not part of the kernel): one assembly file, linked at
+# LOADER_ADDRESS, only its .text section kept (-j .text: no notes or other sections).
+$(BUILD)/loader.img: $(ARCH_DIR)/loader/loader.S
+	@mkdir -p $(BUILD)/loader
+	$(CC) -c $< -o $(BUILD)/loader/loader.o
+	$(LD) -Ttext=$(LOADER_ADDRESS) -e _start --build-id=none $(BUILD)/loader/loader.o -o $(BUILD)/loader/loader.elf
+	$(OBJCOPY) -O binary -j .text $(BUILD)/loader/loader.elf $@
 
 # make_sd_image (output, system volume): an empty image, the partition table written by sfdisk
 # (type e = FAT16 with LBA addressing, 6 = FAT16), then each volume copied to its partition
@@ -73,6 +85,10 @@ $(BUILD)/sdcard.img: $(BUILD)/system-pi.fs $(BUILD)/user-empty.img
 	$(call make_sd_image,$@,$<)
 
 sdcard: $(BUILD)/sdcard.img
+
+# Sends the kernel to a Pi running loader.img (config.txt: kernel=loader.img)
+send: $(BUILD)/kernel8.img
+	$(ARCH_DIR)/loader/send-kernel.sh $< $(DEV)
 
 run: all
 	$(ARCH_DIR)/run.sh

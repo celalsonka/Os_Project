@@ -4,6 +4,9 @@
 # Start the ARM cores in 64-bit mode and load our kernel where linker.ld expects it
 arm_64bit=1
 kernel=kernel8.img
+# To try new kernels without moving the card, start the UART chain loader instead and send
+# the kernel from the PC with "make ARCH=aarch64 send" (loader/loader.S):
+#kernel=loader.img
 kernel_address=0x80000
 
 # UART: serial.c computes the 115200 baud divisor from a 48 MHz UART clock
