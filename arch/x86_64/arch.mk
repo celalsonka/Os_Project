@@ -17,6 +17,8 @@ FS_LBA     := 2048
 # FAT16 needs at least 4085 clusters: 8 MiB of 512-byte clusters
 SYSTEM_KIB := 8192
 USER_KIB   := 16384
+# The user volume is a disk of its own: it starts at sector 0
+USER_LBA   := 0
 USER_DISK  := user.img
 IMAGE      := $(BUILD)/os.img $(USER_DISK)
 

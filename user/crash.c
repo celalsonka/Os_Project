@@ -1,11 +1,11 @@
 /*
  * crash.c — Shows memory protection: the program tries to write to kernel memory.
- * The page has U=0, so the CPU raises a page fault; the kernel ends only this program and
- * the system keeps running.
+ * The page is closed to programs (x86: U=0, aarch64: no EL0 access), so the CPU raises a fault
+ * (page fault / data abort); the kernel ends only this program and the system keeps running.
  */
 #include "ulib.h"
 
-#define KERNEL_ADDRESS 0x100000         /* The kernel's code */
+#define KERNEL_ADDRESS 0x100000         /* Kernel memory on both machines */
 
 int main(const char *arg)
 {

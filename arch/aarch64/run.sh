@@ -9,17 +9,21 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."          # The project root
 
 BUILD=build/aarch64
-[ -f $BUILD/kernel8.img ] || { echo "Run 'make ARCH=aarch64' first."; exit 1; }
+[ -f $BUILD/sd.img ] || { echo "Run 'make ARCH=aarch64' first."; exit 1; }
 
+# qemu_args <sd card image>
 qemu_args() {
-    echo -M raspi4b -kernel $BUILD/kernel8.img
+    echo -M raspi4b -kernel $BUILD/kernel8.img -drive if=sd,format=raw,file="$1"
 }
 
 if [ "${1:-}" != "--test" ]; then
-    exec qemu-system-aarch64 $(qemu_args) -serial stdio
+    exec qemu-system-aarch64 $(qemu_args $BUILD/sd.img) -serial stdio
 fi
 
 # ---------------- Headless test ----------------
+# A fresh copy of the SD card; it boots twice to test that files persist.
+DISK=$BUILD/test-sd.img
+cp $BUILD/sd.img $DISK
 rm -f $BUILD/screen*.png $BUILD/serial*.log
 
 # start <session>: starts QEMU. Its serial port is a pair of named pipes (fifos):
@@ -31,10 +35,11 @@ start() {
     rm -f "$SERIAL" $PIPE.in $PIPE.out
     mkfifo $PIPE.in $PIPE.out
     cat $PIPE.out > "$SERIAL" &
-    exec 3> >(exec qemu-system-aarch64 $(qemu_args) -display none \
+    exec 3> >(exec qemu-system-aarch64 $(qemu_args $DISK) -display none \
                 -chardev pipe,id=uart,path=$PIPE -serial chardev:uart \
                 -monitor stdio > $BUILD/monitor$1.log 2>&1)
     exec 4> $PIPE.in
+    wait_for "Kernel ready" 90
 }
 
 stop() {
@@ -66,10 +71,88 @@ wait_for() {
     fail "'$1' not seen"
 }
 
+# type_text <text>: types on the serial port, a character at a time like a person would.
+# UTF-8 text is sent as it is: the kernel decodes it (serial.c).
+type_text() {
+    local s=$1
+    for ((n = 0; n < ${#s}; n++)); do
+        printf '%s' "${s:n:1}" >&4
+        sleep 0.02
+    done
+}
+
+# run <command> <expected>: types a command, presses Enter (a terminal sends \r), waits for the
+# expected line.
+run() {
+    type_text "$1"
+    printf '\r' >&4
+    wait_for "$2"
+}
+
 echo "QEMU raspi4b started"
 start 1
-wait_for "PANIC: arch_disk_read: not written for aarch64 yet" 60
-echo "1 boot, EL2 -> EL1, UART, exception vectors, GIC and timer set up"
+echo "Boot ok: $(grep -a 'selftest' "$SERIAL" | tr -d '\r')"
+
+# 1) Keyboard = the serial port: UTF-8 Turkish letters, Backspace (DEL, 0x7F)
+type_text "echo Hello ğüşıöç ĞÜŞIİÖÇ @ x"
+printf '\x7f\r' >&4
+wait_for "Hello ğüşıöç ĞÜŞIİÖÇ @ $(printf '\r')\?$"
+echo "1 serial keyboard ok"
 screenshot 1
+
+# 2) Font change + scrolling, memory map from the firmware
+run "font terminus32" "Font  : terminus32"
+run "mem" "  Total usable"
+run "help" "  fault "
+run "font terminus16" "Font  : terminus16"
+echo "2 fonts and scrolling ok"
+
+# 3) Programs (built with the cross compiler), tasks, memory protection
+run "ls" "  readme.txt "
+run "hello" "Hello! I am a program running in user mode"
+run "counter &" "\\[3\\] counter running in the background"
+run "ps" "  3 .*counter"
+wait_for "counter: 5"
+run "crash" "Program fault: Data abort.*address 0x100000"
+wait_for "\\[crash\\] exit code 255"
+echo "3 programs, multitasking and memory protection ok"
+
+# 4) Keyboard input (read), Ctrl+C (byte 3), spawn/wait
+run "greet" "What is your name?"
+run "Ada" "Hello, Ada!"
+run "spin" "spin: entering an endless loop"
+printf '\x03' >&4
+wait_for "\\^C"
+run "uptime" "Up for"
+run "minish" "minish: type a program name"
+run "hello" "(exit code 0)"
+run "exit" ""
+echo "4 input, Ctrl+C and spawn/wait ok"
+
+# 5) Files on the SD card
+run "echo note > note.txt" ""
+run "cat note.txt" "note"
+run "cp note.txt copy.txt" ""
+run "rm note.txt" ""
+run "rm hello" "rm: system files are read-only"
+run "ls" "  copy.txt "
+echo "5 files ok"
+screenshot 2
 stop
-echo "PASSED. Serial log: $BUILD/serial1.log"
+
+# 6) Persistence and file system integrity: the user partition is checked on the host
+dd if=$DISK of=$BUILD/test-user.img bs=512 skip=$(sfdisk -d $DISK | awk -F'[=,]' '/sd.img2/ {print $2+0}') \
+   count=$(( $(stat -c %s $BUILD/user-empty.img) / 512 )) status=none
+fsck.fat -n $BUILD/test-user.img > /dev/null || { echo "FAILED: fsck.fat reports errors"; fsck.fat -n $BUILD/test-user.img; exit 1; }
+mtype -i $BUILD/test-user.img ::copy.txt | grep -q note || { echo "FAILED: copy.txt not readable on the host"; exit 1; }
+start 2
+run "cat copy.txt" "note"
+echo "6 persistence ok: the file survives a reboot; fsck.fat finds no errors"
+
+# 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)
+run "fault" "EXCEPTION: Data abort.*address 0x0"
+wait_for "PANIC: CPU exception in the kernel"
+echo "7 exception handler ok"
+screenshot 3
+stop
+echo "PASSED. Screenshots: $BUILD/screen1..3.png"

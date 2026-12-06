@@ -26,8 +26,8 @@ BUILD    := build/$(ARCH)
 # The architecture folder: linker script, assembly files and architecture-specific C code.
 ARCH_DIR := arch/$(ARCH)
 
-# Sets CROSS, ARCH_CFLAGS, ARCH_USER_CFLAGS, FS_LBA, SYSTEM_KIB, USER_KIB, IMAGE and the
-# architecture's own rules.
+# Sets CROSS, ARCH_COMMON_CFLAGS, ARCH_CFLAGS, FS_LBA, SYSTEM_KIB, USER_KIB, USER_LBA,
+# ARCH_SYSTEM_FILES, IMAGE and the architecture's own rules.
 include $(ARCH_DIR)/arch.mk
 
 # The tools: the build machine's own for x86_64, a cross toolchain (CROSS = aarch64-linux-gnu-)
@@ -141,6 +141,10 @@ $(BUILD)/user/%.o: user/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 
+# _start (in ulib.c) must begin right after the 16-byte header (exe.h). gcc may align functions
+# to more than that (aarch64: 32 bytes), which would put padding in between.
+$(BUILD)/user/ulib.o: USER_CFLAGS += -falign-functions=4
+
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(BUILD)/user/ulib.o user/user.ld
 	$(LD) $(LDFLAGS) -T user/user.ld $(filter %.o,$^) -o $@
 
@@ -150,22 +154,24 @@ $(BUILD)/programs/%: $(BUILD)/user/%.elf
 
 # ---- FAT16 volumes ----
 # mkfs.fat: -F 16 FAT16, -s 1 one sector per cluster, -n label, -i fixed volume id (same
-# output on every build), -C create an image file of the given size in KiB.
+# output on every build), -h sectors before the volume on its disk ("hidden sectors"; our
+# kernel ignores it, other readers such as the Pi firmware may not), -C create an image file
+# of the given size in KiB.
 # MTOOLS_NO_VFAT=1: store only 8.3 names, no long-name entries (the kernel reads 8.3 names).
-# make_volume is a recipe template called as $(call make_volume,file,label,KiB,files):
-# $(1)..$(4) are those arguments; mcopy runs only when there are files to copy ("::" = root dir).
+# make_volume is a recipe template called as $(call make_volume,file,label,KiB,files,hidden):
+# $(1)..$(5) are those arguments; mcopy runs only when there are files to copy ("::" = root dir).
 define make_volume
 	rm -f $(1)
-	mkfs.fat -F 16 -s 1 -n $(2) -i 0f5a0000 -C $(1) $(3) > /dev/null
+	mkfs.fat -F 16 -s 1 -n $(2) -i 0f5a0000 -h $(5) -C $(1) $(3) > /dev/null
 	$(if $(4),MTOOLS_NO_VFAT=1 mcopy -i $(1) $(4) ::)
 endef
 
 $(BUILD)/system.fs: $(SYSTEM_FILES)
-	$(call make_volume,$@,SYSTEM,$(SYSTEM_KIB),$(SYSTEM_FILES))
+	$(call make_volume,$@,SYSTEM,$(SYSTEM_KIB),$(SYSTEM_FILES),$(FS_LBA))
 
 $(BUILD)/user-empty.img: $(USER_FILES)
 	@mkdir -p $(dir $@)
-	$(call make_volume,$@,USER,$(USER_KIB),$(USER_FILES))
+	$(call make_volume,$@,USER,$(USER_KIB),$(USER_FILES),$(USER_LBA))
 
 # Header dependencies written by -MMD; "-" ignores them when missing (first build, after clean).
 -include $(KERNEL_OBJ:.o=.d) $(wildcard $(BUILD)/user/*.d)

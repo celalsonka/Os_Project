@@ -9,7 +9,7 @@
 #include "arch.h"
 #include "aarch64.h"
 
-const char arch_name[] = "aarch64, Raspberry Pi";
+const char arch_name[] = "aarch64, Pi 4";
 
 _Noreturn void arch_boot(void);         /* Called from entry.S */
 

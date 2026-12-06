@@ -29,6 +29,7 @@
 #define TAG_END         0
 
 #define TAG_GET_ARM_MEMORY      0x00010005
+#define TAG_GET_CLOCK_RATE      0x00030002
 #define TAG_ALLOCATE_BUFFER     0x00040001
 #define TAG_GET_PITCH           0x00040008
 #define TAG_SET_PHYSICAL_SIZE   0x00048003
@@ -131,3 +132,13 @@ void mailbox_boot_info(struct boot_info *bi, struct mem_region *region)
     };
 }
 
+
+/* Rate of one of the clocks the GPU controls, in Hz (0 if unknown). */
+uint32_t mailbox_clock_rate(uint32_t clock_id)
+{
+    const uint32_t id[] = { clock_id };
+    int at = 2;
+    int rate = add_tag(&at, TAG_GET_CLOCK_RATE, 2, id, 1);
+    finish(at);
+    return mailbox_call() ? message[rate + 1] : 0;
+}

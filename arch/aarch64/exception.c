@@ -49,7 +49,7 @@ static const char *ec_name(uint32_t ec)
 static void dump_registers(const struct regs *r)
 {
     for (int i = 0; i < 31; i++)
-        kprintf("X%-2d=%016lx%s", i, r->x[i], i % 4 == 3 ? "\n" : " ");
+        kprintf("X%-2d=%016lx%s", i, r->x[i], i % 4 == 3 || i == 30 ? "\n" : " ");
     kprintf("SP_EL0=%016lx ELR=%016lx SPSR=%016lx\n", r->sp_el0, r->elr, r->spsr);
 }
 

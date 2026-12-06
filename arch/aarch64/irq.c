@@ -83,23 +83,23 @@ void timer_init(void)
     gic_enable(INTID_VTIMER);
 }
 
-/* Like x86's PIC: the timer may switch to another task and not come back here for a while,
- * so the GIC gets its EOI before kernel_timer_tick. The device itself is quietened first
- * (the timer gets a new deadline, the UART's buffer is emptied), otherwise its still-active
- * line would raise the same interrupt again at once. */
+/* Like x86's PIC, the GIC gets its EOI before the handler runs: the timer may switch to
+ * another task, and so may the UART (Ctrl+C stops the running program), and neither comes
+ * back here for a while. Without the EOI that line would stay silent until then.
+ * The timer gets its new deadline first, or its still-active line would fire again at once.
+ * The UART's line stays active until serial_irq has emptied its buffer; interrupts are masked
+ * meanwhile, and if a task switch interrupts the emptying, the line fires again later. */
 void irq_handle(void)
 {
     uint32_t iar = mmio_read(GICC_IAR);
     uint32_t id = iar & INTID_MASK;
     if (id >= GIC_SPURIOUS)
         return;
-    if (id == INTID_VTIMER) {
+    if (id == INTID_VTIMER)
         timer_reload();
-        mmio_write(GICC_EOIR, iar);
-        kernel_timer_tick();
-        return;
-    }
-    if (id == INTID_UART0)
-        serial_irq();
     mmio_write(GICC_EOIR, iar);
+    if (id == INTID_VTIMER)
+        kernel_timer_tick();
+    else if (id == INTID_UART0)
+        serial_irq();
 }
