@@ -1,7 +1,8 @@
 /*
  * cc.c — A small C compiler that runs inside the OS:  cc [-r] file.c
  *
- * It compiles a subset of C straight to x86-64 machine code and writes an executable
+ * It compiles a subset of C straight to machine code for the processor it runs on (x86-64 or
+ * AArch64: the back ends cc-x86_64.c / cc-aarch64.c) and writes an executable
  * (include/exe.h) named after the source file without ".c"; -r also runs it. The C library
  * of the compiled program (printf, puts, malloc ...) is itself C source, fs/system/libc.c,
  * compiled in front of every program.
@@ -10,10 +11,11 @@
  *   1. lexer      characters -> tokens (one token of lookahead)
  *   2. parser     tokens -> abstract syntax tree (AST); every node gets a type
  *   3. codegen    AST -> machine code, one function at a time, as a "stack machine":
- *                 every expression leaves its value in RAX; for a binary operator the right
- *                 operand is evaluated and pushed, then the left one, then they are combined
+ *                 every expression leaves its value in one register (RAX / x0); for a binary
+ *                 operator the right operand is evaluated and pushed, then the left one,
+ *                 then they are combined. Only this stage depends on the processor.
  *   4. link       calls and global addresses are patched once all sizes are known
- * There is no assembler: instructions are emitted as bytes (encodings: Intel SDM vol. 2).
+ * There is no assembler: instructions are emitted as bytes (encodings: Intel SDM vol. 2, ARM ARM).
  *
  * Supported C: int (64-bit, as in c4) and long, char, void, pointers, arrays (also multi-
  * dimensional), global and local variables, functions (also recursive and variadic),
@@ -22,8 +24,8 @@
  * literals. Not supported: struct/union/enum, float, unsigned, switch, goto, function
  * pointers, the preprocessor (lines starting with # are ignored).
  * Calling convention (ours, not System V): arguments are pushed right to left, so inside a
- * function parameter i is at [rbp + 16 + 8*i]; the result is returned in RAX; the caller
- * removes the arguments. This makes variadic functions (printf) easy to write in C.
+ * function parameter i is 16 + 8*i bytes above the frame pointer (RBP / x29); the result is
+ * returned in RAX / x0; the caller removes the arguments. This makes variadic functions (printf) easy to write in C.
  */
 #include "ulib.h"
 
@@ -283,7 +285,7 @@ struct var {
     char name[NAME_LEN];
     struct type *type;
     bool local;
-    long offset;                /* Locals: from rbp; globals: within their section */
+    long offset;                /* Locals: from the frame pointer; globals: within their section */
     enum section section;
     int depth;                  /* Block nesting level of a local */
 };
@@ -945,6 +947,17 @@ static struct node *statement(void)
 
 /* ============================= Code generation ============================= */
 
+/* A stack machine: every expression leaves its value in one register (the "value"); a binary
+ * operator pushes the right side, computes the left side, pops the right side into a second
+ * register and combines the two. Simple, and the same on every processor: the back end only
+ * supplies the instructions for each step (push, pop, load, add, jump, call...).
+ * The back end is chosen by the processor cc itself is compiled for. */
+#if defined(__aarch64__)
+#include "cc-aarch64.c"
+#else
+#include "cc-x86_64.c"
+#endif
+
 struct loop {
     long breaks[LOOP_JUMPS], continues[LOOP_JUMPS];
     int break_count, continue_count;
@@ -956,98 +969,38 @@ static int return_count;
 
 static void gen(struct node *n);
 
-/* Emits a jump with a 32-bit displacement to fill in later; returns where it is. */
-static long jump(const char *opcode, int len)
-{
-    emit(opcode, len);
-    emit32(0);
-    return code_len - 4;
-}
-
-#define JMP() jump("\xe9", 1)                   /* jmp rel32 */
-#define JZ()  jump("\x0f\x84", 2)               /* je  rel32 (after cmp rax, 0) */
-
-/* Makes the jump at "at" land on "target" (displacement is relative to the next instruction). */
-static void patch(long at, long target)
-{
-    long rel = target - (at + 4);
-    for (int i = 0; i < 4; i++)
-        image[at + i] = (unsigned char)(rel >> (8 * i));
-}
-
-static void cmp_zero(void) { EMIT("\x48\x83\xf8\x00"); }   /* cmp rax, 0 */
-
-static void mov_eax(long value)                 /* mov eax, imm32 (also clears the top of rax) */
-{
-    EMIT("\xb8");
-    emit32(value);
-}
-
-/* rax = address of a global: mov rax, imm64, with the address patched at link time. */
+/* value = address of a global, patched at link time. */
 static void load_global_address(enum section section, long offset)
 {
-    EMIT("\x48\xb8");                           /* mov rax, imm64 */
-    add_fixup(FIX_CODE_ADDR, code_len, section, offset);
-    emit64(0);
+    add_fixup(FIX_CODE_ADDR, load_address_slot(), section, offset);
 }
 
-/* rax = address of an lvalue. */
+/* value = address of an lvalue. */
 static void gen_addr(struct node *n)
 {
-    if (n->kind == N_VAR && n->var->local) {
-        EMIT("\x48\x8d\x85");                   /* lea rax, [rbp + disp32] */
-        emit32(n->var->offset);
-    } else if (n->kind == N_VAR) {
+    if (n->kind == N_VAR && n->var->local)
+        load_local_address(n->var->offset);
+    else if (n->kind == N_VAR)
         load_global_address(n->var->section, n->var->offset);
-    } else if (n->kind == N_DEREF) {
+    else if (n->kind == N_DEREF)
         gen(n->lhs);
-    } else {
+    else
         error_at(n->line, "not an lvalue (cannot assign or take the address)", NULL);
-    }
 }
 
-/* rax = value at address rax. An array is not loaded: its value is its address. */
+/* value = the value at address "value". An array is not loaded: its value is its address. */
 static void load(const struct type *t)
 {
-    if (t->kind == TY_ARRAY)
-        return;
-    if (t->kind == TY_CHAR)
-        EMIT("\x48\x0f\xbe\x00");               /* movsx rax, byte [rax] */
-    else
-        EMIT("\x48\x8b\x00");                   /* mov rax, [rax] */
+    if (t->kind != TY_ARRAY)
+        load_value(t);
 }
 
-/* Stores rax at the address in rdi. */
+/* Stores the value at the address in the second register. */
 static void store(const struct type *t)
 {
     if (t->kind == TY_ARRAY)
         error("cannot assign to an array");
-    if (t->kind == TY_CHAR)
-        EMIT("\x88\x07");                       /* mov [rdi], al */
-    else
-        EMIT("\x48\x89\x07");                   /* mov [rdi], rax */
-}
-
-/* rax = rax op rdi */
-static void binary_op(enum node_kind op)
-{
-    switch (op) {
-    case N_ADD:    EMIT("\x48\x01\xf8"); break;                     /* add rax, rdi */
-    case N_SUB:    EMIT("\x48\x29\xf8"); break;                     /* sub rax, rdi */
-    case N_MUL:    EMIT("\x48\x0f\xaf\xc7"); break;                 /* imul rax, rdi */
-    case N_DIV:    EMIT("\x48\x99\x48\xf7\xff"); break;             /* cqo; idiv rdi */
-    case N_MOD:    EMIT("\x48\x99\x48\xf7\xff\x48\x89\xd0"); break; /* cqo; idiv rdi; mov rax, rdx */
-    case N_BITAND: EMIT("\x48\x21\xf8"); break;                     /* and rax, rdi */
-    case N_BITOR:  EMIT("\x48\x09\xf8"); break;                     /* or rax, rdi */
-    case N_BITXOR: EMIT("\x48\x31\xf8"); break;                     /* xor rax, rdi */
-    case N_SHL:    EMIT("\x48\x89\xf9\x48\xd3\xe0"); break;         /* mov rcx, rdi; shl rax, cl */
-    case N_SHR:    EMIT("\x48\x89\xf9\x48\xd3\xf8"); break;         /* mov rcx, rdi; sar rax, cl */
-    default: {                                  /* Comparisons: cmp rax, rdi; setCC al; movzx */
-        static const char setcc[] = { [N_EQ] = '\x94', [N_NE] = '\x95', [N_LT] = '\x9c', [N_LE] = '\x9e' };
-        char code[] = { '\x48', '\x39', '\xf8', '\x0f', setcc[op], '\xc0', '\x48', '\x0f', '\xb6', '\xc0' };
-        emit(code, sizeof(code));
-    }
-    }
+    store_value(t);
 }
 
 static void gen_call(struct node *n)
@@ -1058,27 +1011,22 @@ static void gen_call(struct node *n)
         args[count++] = a;
     for (int i = count - 1; i >= 0; i--) {      /* Right to left: argument 0 ends up on top */
         gen(args[i]);
-        EMIT("\x50");                           /* push rax */
+        push();
     }
     if (n->kind == N_SYSCALL) {
-        EMIT("\x58\x5f\x5e\x5a\xcd\x80");       /* pop rax, rdi, rsi, rdx; int 0x80 */
+        system_call();
         return;
     }
-    EMIT("\xe8");                               /* call rel32 */
-    add_fixup(FIX_CALL, code_len, SEC_DATA, n->func - funcs);
-    emit32(0);
-    if (count > 0) {
-        EMIT("\x48\x81\xc4");                   /* add rsp, imm32: drop the arguments */
-        emit32(count * 8);
-    }
+    add_fixup(FIX_CALL, call(), SEC_DATA, n->func - funcs);
+    if (count > 0)
+        drop_arguments(count);
 }
 
 static void gen_expression(struct node *n)
 {
     switch (n->kind) {
     case N_NUM:
-        EMIT("\x48\xb8");                       /* mov rax, imm64 */
-        emit64(n->value);
+        load_number(n->value);
         return;
     case N_STR:
         load_global_address(SEC_DATA, n->value);
@@ -1097,75 +1045,66 @@ static void gen_expression(struct node *n)
     case N_CAST:
         gen(n->lhs);
         if (n->type->kind == TY_CHAR)
-            EMIT("\x48\x0f\xbe\xc0");           /* movsx rax, al */
+            unary_op(N_CAST);
         return;
     case N_NEG:
-        gen(n->lhs);
-        EMIT("\x48\xf7\xd8");                   /* neg rax */
-        return;
     case N_BITNOT:
-        gen(n->lhs);
-        EMIT("\x48\xf7\xd0");                   /* not rax */
-        return;
     case N_NOT:
         gen(n->lhs);
-        cmp_zero();
-        EMIT("\x0f\x94\xc0\x48\x0f\xb6\xc0");   /* sete al; movzx rax, al */
+        unary_op(n->kind);
         return;
     case N_ASSIGN:
         gen_addr(n->lhs);
-        EMIT("\x50");                           /* push rax (address) */
+        push();                                 /* the address */
         gen(n->rhs);
-        EMIT("\x5f");                           /* pop rdi */
+        pop_second();
         store(n->type);
         return;
     case N_OPASSIGN:                            /* [addr] op= value, addr computed once */
         gen_addr(n->lhs);
-        EMIT("\x50");                           /* push rax          ; address */
+        push();                                 /* the address */
         gen(n->rhs);
-        EMIT("\x50");                           /* push rax          ; right operand */
-        EMIT("\x48\x8b\x44\x24\x08");           /* mov rax, [rsp+8]  ; address */
+        push();                                 /* the right operand */
+        load_below_top();                       /* the address again */
         load(n->type);
-        EMIT("\x5f");                           /* pop rdi           ; right operand */
+        pop_second();                           /* the right operand */
         binary_op(n->op);
-        EMIT("\x5f");                           /* pop rdi           ; address */
+        pop_second();                           /* the address */
         store(n->type);
         return;
     case N_POSTINC: {                           /* x++: store x+1, the value is the old x */
         long step = n->value * (has_base(n->type) ? n->type->base->size : 1);
         gen_addr(n->lhs);
-        EMIT("\x50");                           /* push rax          ; address */
+        push();                                 /* the address */
         load(n->type);
-        EMIT("\x48\x89\xc1\x48\xbf");           /* mov rcx, rax (old); mov rdi, imm64 */
-        emit64(step);
-        EMIT("\x48\x01\xf8\x5f");               /* add rax, rdi; pop rdi */
+        save_spare();                           /* the old value */
+        load_second_number(step);
+        binary_op(N_ADD);
+        pop_second();                           /* the address */
         store(n->type);
-        EMIT("\x48\x89\xc8");                   /* mov rax, rcx */
+        restore_spare();
         return;
     }
     case N_LOGAND:
     case N_LOGOR: {                             /* Short circuit: the right side may not run */
         bool is_and = n->kind == N_LOGAND;
         gen(n->lhs);
-        cmp_zero();
-        long skip1 = jump(is_and ? "\x0f\x84" : "\x0f\x85", 2);    /* je / jne */
+        long skip1 = is_and ? jump_if_zero() : jump_if_nonzero();
         gen(n->rhs);
-        cmp_zero();
-        long skip2 = jump(is_and ? "\x0f\x84" : "\x0f\x85", 2);
-        mov_eax(is_and);                        /* Both sides decided: 1 for &&, 0 for || */
-        long end = JMP();
+        long skip2 = is_and ? jump_if_zero() : jump_if_nonzero();
+        load_small(is_and);                     /* Both sides decided: 1 for &&, 0 for || */
+        long end = jump();
         patch(skip1, code_len);
         patch(skip2, code_len);
-        mov_eax(!is_and);
+        load_small(!is_and);
         patch(end, code_len);
         return;
     }
     case N_COND: {
         gen(n->cond);
-        cmp_zero();
-        long to_else = JZ();
+        long to_else = jump_if_zero();
         gen(n->then);
-        long to_end = JMP();
+        long to_end = jump();
         patch(to_else, code_len);
         gen(n->els);
         patch(to_end, code_len);
@@ -1177,9 +1116,9 @@ static void gen_expression(struct node *n)
         return;
     default:                                    /* Binary operators */
         gen(n->rhs);
-        EMIT("\x50");                           /* push rax */
+        push();
         gen(n->lhs);
-        EMIT("\x5f");                           /* pop rdi */
+        pop_second();
         binary_op(n->kind);
     }
 }
@@ -1204,14 +1143,13 @@ static void gen_statement(struct node *n)
     case N_RETURN:
         if (n->lhs)
             gen(n->lhs);
-        add_loop_jump(return_jumps, &return_count, JMP());
+        add_loop_jump(return_jumps, &return_count, jump());
         return;
     case N_IF: {
         gen(n->cond);
-        cmp_zero();
-        long to_else = JZ();
+        long to_else = jump_if_zero();
         gen(n->then);
-        long to_end = JMP();
+        long to_end = jump();
         patch(to_else, code_len);
         if (n->els)
             gen(n->els);
@@ -1226,15 +1164,14 @@ static void gen_statement(struct node *n)
         long top = code_len;
         if (n->cond) {
             gen(n->cond);
-            cmp_zero();
-            add_loop_jump(loop.breaks, &loop.break_count, JZ());
+            add_loop_jump(loop.breaks, &loop.break_count, jump_if_zero());
         }
         gen(n->then);
         for (int i = 0; i < loop.continue_count; i++)
             patch(loop.continues[i], code_len);
         if (n->inc)
             gen(n->inc);
-        patch(JMP(), top);
+        patch(jump(), top);
         for (int i = 0; i < loop.break_count; i++)
             patch(loop.breaks[i], code_len);
         current_loop = outer;
@@ -1248,8 +1185,7 @@ static void gen_statement(struct node *n)
         for (int i = 0; i < loop.continue_count; i++)
             patch(loop.continues[i], code_len);
         gen(n->cond);
-        cmp_zero();
-        patch(jump("\x0f\x85", 2), top);         /* jne rel32 */
+        patch(jump_if_nonzero(), top);
         for (int i = 0; i < loop.break_count; i++)
             patch(loop.breaks[i], code_len);
         current_loop = outer;
@@ -1260,9 +1196,9 @@ static void gen_statement(struct node *n)
         if (!current_loop)
             error_at(n->line, "break/continue outside a loop", NULL);
         if (n->kind == N_BREAK)
-            add_loop_jump(current_loop->breaks, &current_loop->break_count, JMP());
+            add_loop_jump(current_loop->breaks, &current_loop->break_count, jump());
         else
-            add_loop_jump(current_loop->continues, &current_loop->continue_count, JMP());
+            add_loop_jump(current_loop->continues, &current_loop->continue_count, jump());
         return;
     default:
         gen_expression(n);
@@ -1275,15 +1211,14 @@ static void gen_function(struct func *f, struct node *body)
 {
     f->offset = code_len;
     f->defined = true;
-    EMIT("\x55\x48\x89\xe5\x48\x81\xec");       /* push rbp; mov rbp, rsp; sub rsp, imm32 */
-    emit32((frame_size + 15) & ~15L);
+    prologue((frame_size + 15) & ~15L);
     return_count = 0;
     current_loop = NULL;
     gen(body);
-    EMIT("\x31\xc0");                           /* xor eax, eax: falling off the end returns 0 */
+    load_small(0);                              /* Falling off the end returns 0 */
     for (int i = 0; i < return_count; i++)
         patch(return_jumps[i], code_len);
-    EMIT("\x48\x89\xec\x5d\xc3");               /* mov rsp, rbp; pop rbp; ret */
+    epilogue();
 }
 
 /* ============================= Top level ============================= */
@@ -1322,7 +1257,7 @@ static void function_definition(struct type *ret, const char *name)
         v->type = t;
         v->local = true;
         v->depth = depth;
-        v->offset = 16 + 8 * params++;          /* Above the return address and saved rbp */
+        v->offset = 16 + 8 * params++;          /* Above the saved frame pointer and return address */
     }
     if (f->params >= 0 && f->params != params)
         error_at(tok.line, "parameters do not match the declaration of", name);
@@ -1415,13 +1350,10 @@ static void compile_file(const char *name)
     translation_unit();
 }
 
-/* Program entry, at the very start of the code: push the argument, call main, exit. */
+/* Program entry, at the very start of the code: call main with the argument, then exit. */
 static void emit_entry(void)
 {
-    EMIT("\x57\xe8");                           /* push rdi (argument string); call main */
-    add_fixup(FIX_CALL, code_len, SEC_DATA, find_func("main") - funcs);
-    emit32(0);
-    EMIT("\x48\x89\xc7\x31\xc0\xcd\x80");       /* mov rdi, rax; xor eax, eax (SYS_EXIT); int 0x80 */
+    add_fixup(FIX_CALL, entry_call_main(), SEC_DATA, find_func("main") - funcs);
 }
 
 /* Patches every address now that the sizes of code, data and bss are known. */

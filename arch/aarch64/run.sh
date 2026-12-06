@@ -24,6 +24,11 @@ fi
 # A fresh copy of the SD card; it boots twice to test that files persist.
 DISK=$BUILD/test-sd.img
 cp $BUILD/sd.img $DISK
+# Where the user partition starts (bytes), from the partition table
+USER_OFFSET=$(( $(sfdisk -d $DISK | awk -F'[=,]' '/test-sd.img2/ {print $2+0}') * 512 ))
+# The compiler test goes onto the user partition: the host cannot run aarch64 programs, so the
+# code of cc's aarch64 back end is tested here, inside the OS (mtools: "image@@offset").
+mcopy -i $DISK@@$USER_OFFSET tests/cc_test.c ::
 rm -f $BUILD/screen*.png $BUILD/serial*.log
 
 # start <session> [program] [first line to wait for]: starts QEMU. Its serial port is a pair of named pipes (fifos):
@@ -135,19 +140,37 @@ run "cat note.txt" "note"
 run "cp note.txt copy.txt" ""
 run "rm note.txt" ""
 run "rm hello" "rm: system files are read-only"
+run "edit test.c" "New file: test.c"
+run "i" "(end with a line"
+for line in 'int main() {' 'int s = 0;' 'for (int i = 1; i <= 10; i++) s += i;' \
+            'printf("sum=%d\n", s);' 'return 0;' '}'; do
+    type_text "$line"
+    printf '\r' >&4
+done
+run "." ""
+run "w" "Written"
+run "q" ""
+run "test.c" "sum=55"
+run "cc primes.c" "cc: wrote primes"
+run "primes" "There are 168 primes"
+run "sum.c" "First number:"
+run "12" "Second number:"
+run "30" "12 + 30 = 42"
+run "cc_test.c" "cc_test: 37/37 passed"
 run "ls" "  copy.txt "
-echo "5 files ok"
+echo "5 files, editor and C compiler ok"
 screenshot 2
 stop
 
 # 6) Persistence and file system integrity: the user partition is checked on the host
-dd if=$DISK of=$BUILD/test-user.img bs=512 skip=$(sfdisk -d $DISK | awk -F'[=,]' '/sd.img2/ {print $2+0}') \
+dd if=$DISK of=$BUILD/test-user.img bs=512 skip=$(( USER_OFFSET / 512 )) \
    count=$(( $(stat -c %s $BUILD/user-empty.img) / 512 )) status=none
 fsck.fat -n $BUILD/test-user.img > /dev/null || { echo "FAILED: fsck.fat reports errors"; fsck.fat -n $BUILD/test-user.img; exit 1; }
-mtype -i $BUILD/test-user.img ::copy.txt | grep -q note || { echo "FAILED: copy.txt not readable on the host"; exit 1; }
+mtype -i $BUILD/test-user.img ::test.c | grep -q 'printf("sum=%d' || { echo "FAILED: test.c not readable on the host"; exit 1; }
 start 2
 run "cat copy.txt" "note"
-echo "6 persistence ok: the file survives a reboot; fsck.fat finds no errors"
+run "test" "sum=55"
+echo "6 persistence ok: the compiled program survives a reboot; fsck.fat finds no errors"
 
 # 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)
 run "fault" "EXCEPTION: Data abort.*address 0x0"
