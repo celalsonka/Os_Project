@@ -37,7 +37,7 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
 - [x] **Çalıştırılabilir biçim** (`include/exe.h`): 16 baytlık başlık (`EXE1`, toplam bellek) + düz imaj
 - [x] **OS içinde C**: `edit` (satır editörü) + `cc` (C alt kümesi → x86-64 makine kodu → çalıştırılabilir dosya);
       programların C kütüphanesi `fs/system/libc.c` (printf, malloc...), `cc` ile derlenir; `x.c` yazınca derle+çalıştır
-- [x] Komut satırı: `help clear echo[>file] mem screen font uptime ls cat rm cp run ps kill divzero`; yerleşik
+- [x] Komut satırı: `help clear echo[>file] mem screen font uptime ls cat rm cp run ps kill fault`; yerleşik
       olmayan her sözcük program adıdır, sonuna `&` arka planda çalıştırır
 
 **Pi 4 taşıması** (K18-K21; kullanıcı tek seferde istedi, her paket ayrı commit, x86 `make test` hiç bozulmaz)

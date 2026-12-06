@@ -116,7 +116,7 @@ screenshot 1
 # 2) Font change + scrolling (16x32 font: 64x24 characters)
 run "font terminus32" "Font  : terminus32"
 run "mem" "  Total usable.*255 MiB"
-run "help" "  divzero "
+run "help" "  fault "
 run "font terminus16" "Font  : terminus16"
 echo "2 fonts and scrolling ok"
 
@@ -180,8 +180,8 @@ run "test" "sum=55"
 echo "6 persistence ok: the compiled program survives a reboot; fsck.fat finds no errors"
 screenshot 3
 
-# 7) Kernel exception: divide by zero -> register dump and panic (the system halts)
-run "divzero" "EXCEPTION: #DE Divide error"
+# 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)
+run "fault" "EXCEPTION: #PF Page fault.*address 0x0"
 wait_for "PANIC: CPU exception in the kernel"
 echo "7 exception handler ok"
 screenshot 4

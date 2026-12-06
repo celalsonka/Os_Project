@@ -54,4 +54,11 @@ static inline void delay_cycles(uint64_t n)
         __asm__ volatile("nop");
 }
 
+void exception_init(void);
+void gic_init(void);
+void timer_init(void);
+void irq_handle(void);
+void serial_enable_irq(void);
+void serial_irq(void);
+
 #endif

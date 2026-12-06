@@ -8,11 +8,6 @@
 
 #define TODO() panic("%s: not written for aarch64 yet", __func__)
 
-void arch_init(void) { TODO(); }
-void arch_enable_interrupts(void) { TODO(); }
-uint64_t arch_irq_save(void) { return 0; }
-void arch_irq_restore(uint64_t state) { (void)state; }
-void arch_wait_for_interrupt(void) { TODO(); }
 void arch_paging_init(const struct boot_info *bi) { (void)bi; TODO(); }
 bool arch_map(uint64_t s, uint64_t v, uint64_t p, int f) { (void)s; (void)v; (void)p; (void)f; TODO(); }
 bool arch_translate(uint64_t s, uint64_t v, uint64_t *p, int *f) { (void)s; (void)v; (void)p; (void)f; TODO(); }

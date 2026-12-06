@@ -212,14 +212,17 @@ static void cmd_kill(char *arg)
         kprintf("Cannot stop '%s' (only user programs can be stopped)\n", arg);
 }
 
-/* Divides by zero in the kernel on purpose to show the exception handler: the system halts. */
-static void cmd_divzero(char *arg)
+/* Reads address 0 in the kernel on purpose to show the exception handler: the system halts.
+ * (A division by zero would be the classic demo, but only x86 traps it: on aarch64 the
+ * division instruction simply returns 0.) Address 0 is never mapped (paging.c), so this is a
+ * page fault on x86 and a data abort on aarch64. */
+static void cmd_fault(char *arg)
 {
     (void)arg;
-    /* Both volatile: gcc may turn a division like "1 / x" into comparisons; this way a real
-     * division instruction (idiv) runs. */
-    volatile int dividend = 100, zero = 0;
-    kprintf("%d\n", dividend / zero);
+    /* volatile: gcc must not see that the address is 0, or it would treat the access as
+     * undefined behaviour and drop it */
+    volatile uintptr_t address = 0;
+    kprintf("%d\n", *(volatile int *)address);
 }
 
 static const struct command {
@@ -241,7 +244,7 @@ static const struct command {
     { "run",     "run <program> [argument] [&]",           cmd_run },
     { "ps",      "list the tasks",                         cmd_ps },
     { "kill",    "kill <id>: stop a program",              cmd_kill },
-    { "divzero", "divide by zero in the kernel (halts)",   cmd_divzero },
+    { "fault",   "access address 0 in the kernel (halts)", cmd_fault },
 };
 #define COMMAND_COUNT (sizeof(commands) / sizeof(commands[0]))
 

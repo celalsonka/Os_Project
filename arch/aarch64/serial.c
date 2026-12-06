@@ -12,6 +12,7 @@
  */
 #include "arch.h"
 #include "aarch64.h"
+#include "utf8.h"
 
 #define UART0_BASE      (PERIPHERAL_BASE + 0x201000)
 #define UART_DR         (UART0_BASE + 0x00)     /* Data register */
@@ -20,8 +21,10 @@
 #define UART_FBRD       (UART0_BASE + 0x28)     /* Fractional baud rate divisor */
 #define UART_LCRH       (UART0_BASE + 0x2C)     /* Line control */
 #define UART_CR         (UART0_BASE + 0x30)     /* Control */
+#define UART_IMSC       (UART0_BASE + 0x38)     /* Interrupt mask set/clear: 1 = enabled */
 #define UART_ICR        (UART0_BASE + 0x44)     /* Interrupt clear */
 
+#define FR_RXFE         (1 << 4)                /* Receive FIFO empty */
 #define FR_TXFF         (1 << 5)                /* Transmit FIFO full */
 #define LCRH_FEN        (1 << 4)                /* FIFOs on */
 #define LCRH_WLEN_8     (3 << 5)                /* 8 data bits (no parity, 1 stop bit by default) */
@@ -29,6 +32,14 @@
 #define CR_TXE          (1 << 8)
 #define CR_RXE          (1 << 9)
 #define ICR_ALL         0x7FF
+/* Receive interrupt: when the FIFO is half full (RX), or when bytes have waited a while (RT,
+ * "receive timeout": a single typed key never fills the FIFO). */
+#define INT_RX          (1 << 4)
+#define INT_RT          (1 << 6)
+
+/* What terminals send for Enter and Backspace, and what the kernel's tty expects. */
+#define TERM_ENTER      '\r'
+#define TERM_BACKSPACE  0x7F
 
 /* Baud rate divisor = UART clock / (16 * 115200). The firmware runs the UART clock at 48 MHz
  * (config.txt: init_uart_clock=48000000): 48e6 / 1843200 = 26.04 -> integer part 26,
@@ -71,4 +82,28 @@ void arch_serial_putc(char c)
     while (mmio_read(UART_FR) & FR_TXFF)
         ;
     mmio_write(UART_DR, (uint8_t)c);
+}
+
+void serial_enable_irq(void)
+{
+    mmio_write(UART_IMSC, INT_RX | INT_RT);
+}
+
+/* Empties the receive FIFO. A terminal sends text as UTF-8 (ğ = 2 bytes): the bytes are
+ * assembled into code points and handed to the kernel like key presses (kernel/tty.c).
+ * Ctrl+C arrives as byte 3, which is exactly the code tty expects. */
+void serial_irq(void)
+{
+    static struct utf8_decoder decoder;
+    while (!(mmio_read(UART_FR) & FR_RXFE)) {
+        uint8_t byte = mmio_read(UART_DR) & 0xFF;      /* Bits 8-11 are error flags */
+        uint32_t c;
+        if (byte == TERM_ENTER)
+            kernel_key_pressed('\n');
+        else if (byte == TERM_BACKSPACE)
+            kernel_key_pressed('\b');
+        else if (utf8_decode(&decoder, byte, &c))
+            kernel_key_pressed(c);
+    }
+    mmio_write(UART_ICR, INT_RX | INT_RT);
 }

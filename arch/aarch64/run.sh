@@ -68,7 +68,7 @@ wait_for() {
 
 echo "QEMU raspi4b started"
 start 1
-wait_for "PANIC: arch_init: not written for aarch64 yet" 60
-echo "1 boot, EL2 -> EL1 and UART ok"
+wait_for "PANIC: arch_paging_init: not written for aarch64 yet" 60
+echo "1 boot, EL2 -> EL1, UART, exception vectors, GIC and timer set up"
 stop
 echo "PASSED. Serial log: $BUILD/serial1.log"
