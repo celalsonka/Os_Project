@@ -67,7 +67,11 @@ stage2:
     ; long mode a segment register holds not an address but the number of an entry in this
     ; table (a selector). The CR0.PE bit enables protected mode; the far jump after it loads
     ; CS with a new selector and the CPU starts running 32-bit code.
-    cli                         ; Interrupts stay off until the kernel sets up its own IDT
+    ; In real mode the CPU finds interrupt handlers in the BIOS's IVT (Interrupt Vector Table,
+    ; at address 0). In protected/long mode it uses an IDT (Interrupt Descriptor Table)
+    ; instead, and there is none yet: an interrupt now would crash the CPU. So interrupts
+    ; stay off until the kernel has built its own IDT (arch/x86_64/idt.c).
+    cli
     lgdt [gdt_descriptor]
     mov eax, cr0
     or eax, 1                   ; CR0.PE
