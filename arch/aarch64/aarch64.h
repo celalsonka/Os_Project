@@ -55,6 +55,7 @@ static inline void delay_cycles(uint64_t n)
 }
 
 void exception_init(void);
+void mailbox_boot_info(struct boot_info *bi, struct mem_region *region);
 void gic_init(void);
 void timer_init(void);
 void irq_handle(void);

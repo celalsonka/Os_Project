@@ -22,6 +22,7 @@
 #define USER_SPACE_END  0x0000010000000000ULL   /* 1 TiB */
 
 /* ---- Start-up and CPU ---- */
+extern const char arch_name[];          /* e.g. "x86_64, BIOS", shown in the banner */
 void arch_serial_init(void);
 void arch_serial_putc(char c);
 void arch_init(void);                   /* GDT, TSS, IDT, PIC, timer; interrupts stay off */

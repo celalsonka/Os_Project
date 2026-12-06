@@ -6,6 +6,8 @@
 
 #define RFLAGS_IF (1 << 9)              /* Interrupts-enabled flag */
 
+const char arch_name[] = "x86_64, BIOS";
+
 void arch_init(void)
 {
     gdt_init();

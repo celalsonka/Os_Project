@@ -35,7 +35,8 @@ _Static_assert(sizeof(struct mem_region) == 24, "an E820 entry is 24 bytes");
 
 static void print_banner(void)
 {
-    const char *title = "A from-scratch OS (x86_64, BIOS)";
+    char title[48];
+    ksnprintf(title, sizeof(title), "A from-scratch OS (%s)", arch_name);
     fbcon_set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
     kprintf("┌──────────────────────────────────────────┐\n");
     kprintf("│ %-40s │\n", title);
