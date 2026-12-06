@@ -47,6 +47,13 @@ static inline void mmio_write(uint64_t addr, uint32_t value)
 #define write_sysreg(name, value) \
     __asm__ volatile("msr " #name ", %0" : : "r"((uint64_t)(value)) : "memory")
 
+/* Size of the smallest data cache line in bytes, for cache maintenance loops:
+ * CTR_EL0.DminLine (bits 19:16) is log2 of the number of 4-byte words. */
+static inline uint64_t dcache_line(void)
+{
+    return 4ULL << ((read_sysreg(ctr_el0) >> 16) & 0xF);
+}
+
 /* Busy-waits about n CPU cycles (devices that need a pause after a register write). */
 static inline void delay_cycles(uint64_t n)
 {

@@ -47,6 +47,8 @@ bool arch_translate(uint64_t space, uint64_t virt, uint64_t *phys, int *flags);
 uint64_t arch_space_create(void);       /* New space sharing the kernel half; 0 = out of memory */
 void arch_space_destroy(uint64_t space);/* Also frees every page of the user half */
 void arch_space_switch(uint64_t space);
+/* Code was just copied to [addr, addr+size): make the CPU's instruction fetches see it. */
+void arch_code_written(uint64_t addr, uint64_t size);
 
 /* ---- Tasks ---- */
 /* Prepares a new task's stack so that the first arch_context_switch "returns" to entry. */

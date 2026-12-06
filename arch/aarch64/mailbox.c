@@ -44,9 +44,6 @@
 /* The GPU hands out bus addresses; the top two bits only select its cache alias. */
 #define BUS_TO_PHYS     0x3FFFFFFF
 
-#define CTR_DMINLINE_SHIFT 16           /* CTR_EL0: log2(words) of the smallest data cache line */
-#define CTR_DMINLINE_MASK  0xF
-
 /* The buffer must be 16-byte aligned: the low 4 bits of the address carry the channel. */
 static volatile uint32_t message[36] __attribute__((aligned(16)));
 
@@ -54,7 +51,7 @@ static volatile uint32_t message[36] __attribute__((aligned(16)));
  * the firmware and we see RAM. Harmless while the MMU (and so the cache) is still off. */
 static void sync_message(void)
 {
-    uint64_t line = 4ULL << ((read_sysreg(ctr_el0) >> CTR_DMINLINE_SHIFT) & CTR_DMINLINE_MASK);
+    uint64_t line = dcache_line();
     for (uint64_t a = (uint64_t)message & ~(line - 1); a < (uint64_t)message + sizeof(message); a += line)
         __asm__ volatile("dc civac, %0" : : "r"(a) : "memory");
     __asm__ volatile("dsb sy" : : : "memory");     /* Wait until it is done */

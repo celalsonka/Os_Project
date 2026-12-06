@@ -42,3 +42,23 @@ void arch_wait_for_interrupt(void)
     __asm__ volatile("wfi" : : : "memory");
     arch_enable_interrupts();
 }
+
+/* Top of the current task's kernel stack: switch.S puts SP_EL1 here before entering EL0. */
+uint64_t kernel_stack_top;
+
+void arch_set_kernel_stack(uint64_t top)
+{
+    kernel_stack_top = top;
+}
+
+/* A new task's stack gets a frame that arch_context_switch "restores" the first time: x19-x29
+ * zero and x30 (the return address) = entry, so its "ret" starts the task. */
+uint64_t arch_stack_init(uint64_t stack_top, void (*entry)(void))
+{
+    uint64_t *sp = (uint64_t *)(stack_top & ~0xFULL);
+    sp -= 12;                           /* x19-x30, as in switch.S */
+    for (int i = 0; i < 11; i++)
+        sp[i] = 0;
+    sp[11] = (uint64_t)entry;           /* x30 */
+    return (uint64_t)sp;
+}

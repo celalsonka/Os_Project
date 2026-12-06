@@ -53,8 +53,10 @@ static bool map_user(uint64_t space, uint64_t virt, const uint8_t *data, size_t 
                 pmm_free(page);
             return false;
         }
-        if (off < data_size)                    /* Filled through its physical address (identity mapped) */
+        if (off < data_size) {                  /* Filled through its physical address (identity mapped) */
             memcpy((void *)page, data + off, data_size - off < PAGE_SIZE ? data_size - off : PAGE_SIZE);
+            arch_code_written(page, PAGE_SIZE);
+        }
     }
     return true;
 }

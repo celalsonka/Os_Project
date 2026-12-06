@@ -132,6 +132,13 @@ void arch_space_switch(uint64_t space)
         __asm__ volatile("mov %0, %%cr3" : : "r"(root) : "memory");
 }
 
+/* Nothing to do: x86 keeps the instruction cache coherent with memory writes by itself. */
+void arch_code_written(uint64_t addr, uint64_t size)
+{
+    (void)addr;
+    (void)size;
+}
+
 static int kernel_page_flags(uint64_t addr)
 {
     if (addr >= (uint64_t)__text_start && addr < (uint64_t)__text_end)
