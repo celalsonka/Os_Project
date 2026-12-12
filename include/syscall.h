@@ -1,8 +1,9 @@
 /*
  * syscall.h — The contract between user programs and the kernel.
  *
- * A program calls the kernel with "int 0x80": the call number goes in RAX, the arguments
- * in RDI, RSI, RDX, and the result comes back in RAX (SYS_ERROR on failure).
+ * A program calls the kernel with "int 0x80" (x86_64: number in RAX, arguments in RDI, RSI,
+ * RDX, result in RAX) or "svc #0" (aarch64: number in x8, arguments in x0-x2, result in x0);
+ * SYS_ERROR means failure.
  * Programs are written in C and compiled either by the host gcc (user/, see ulib.h)
  * or by the OS compiler (cc, see fs/system/libc.c); both use these numbers.
  */

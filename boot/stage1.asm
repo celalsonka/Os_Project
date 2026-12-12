@@ -19,14 +19,15 @@ CHUNK           equ 64          ; At most 64 sectors (32 KiB) per BIOS call: som
 start:
     ; The BIOS may leave the segment registers at any value; set them all to 0 so that
     ; "address = offset". The stack grows down from 0x7C00.
-    cli
+    cli                         ; No interrupts while SS:SP is half set up
     xor ax, ax
     mov ds, ax
     mov es, ax
     mov ss, ax
     mov sp, 0x7C00
-    sti
-    cld
+    sti                         ; The stack is valid again
+    cld                         ; Direction flag = 0: string instructions (lodsb in print)
+                                ; step SI/DI forwards
     mov [boot_drive], dl
 
     mov si, msg_hello
@@ -55,7 +56,7 @@ read_disk:
     jz .done
     mov dx, cx                  ; DX = sectors this round = min(CX, CHUNK)
     cmp dx, CHUNK
-    jbe .read
+    jbe .read                   ; DX <= CHUNK: keep it (unsigned compare)
     mov dx, CHUNK
 .read:
     mov [dap.count], dx
@@ -75,7 +76,7 @@ read_disk:
     add bx, dx
     jmp read_disk
 .done:
-    ret
+    ret                         ; Pops the return address pushed by "call" and jumps there
 .error:
     mov si, msg_disk_error
     call print
@@ -84,6 +85,7 @@ read_disk:
     jmp .halt
 
 ; print — Prints the zero-terminated text at DS:SI with the BIOS teletype service (INT 10h AH=0Eh).
+;   In: DS:SI = the text
 ;   Clobbers: AX, BX, SI
 print:
     lodsb

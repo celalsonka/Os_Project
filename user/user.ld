@@ -7,8 +7,8 @@
  * alignment of .text (gcc may ask for 64 bytes) could insert padding between them.
  * .bss is not stored in the file: the header tells the kernel how much memory to map, and
  * fresh pages are zero.
+ * The same script serves both architectures: each linker writes its own CPU's format.
  */
-OUTPUT_FORMAT(elf64-x86-64)
 ENTRY(_start)
 
 SECTIONS

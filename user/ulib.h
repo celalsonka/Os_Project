@@ -1,8 +1,9 @@
 /*
  * ulib.h — Small library for the user programs in user/, built with the host gcc.
  *
- * Programs reach the kernel only through "int 0x80" (include/syscall.h): these wrappers
- * put the number in RAX and the arguments in RDI/RSI/RDX and trigger the interrupt.
+ * Programs reach the kernel only through a system call instruction (include/syscall.h):
+ * x86_64 "int 0x80" with the number in RAX and the arguments in RDI/RSI/RDX; aarch64 "svc #0"
+ * with the number in x8 and the arguments in x0-x2. The result comes back in RAX / x0.
  * A program starts at main(const char *arg); arg is what followed its name on the command
  * line. (Programs compiled inside the OS by cc use fs/system/libc.c instead.)
  */
@@ -14,12 +15,24 @@
 
 #include "syscall.h"
 
+#if defined(__aarch64__)
+static inline long syscall3(long num, long a1, long a2, long a3)
+{
+    register long x8 __asm__("x8") = num;
+    register long x0 __asm__("x0") = a1;
+    register long x1 __asm__("x1") = a2;
+    register long x2 __asm__("x2") = a3;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
+    return x0;
+}
+#else
 static inline long syscall3(long num, long a1, long a2, long a3)
 {
     long ret;
     __asm__ volatile("int $0x80" : "=a"(ret) : "a"(num), "D"(a1), "S"(a2), "d"(a3) : "memory");
     return ret;
 }
+#endif
 
 #define FAILED(r) ((unsigned long)(r) == SYS_ERROR)
 

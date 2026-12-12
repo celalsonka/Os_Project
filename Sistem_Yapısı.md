@@ -1,15 +1,15 @@
 # OS — Sistem Yapısı
 
-Sıfırdan yazılan 64-bit x86 işletim sistemi (bitirme projesi). Eski BIOS ile açılır; yükleyici, kernel ve
-kernel'in kütüphanesi tamamen bizim kodumuzdur. Önceki UEFI/gnu-efi sürümü `uefi-son` git etiketinde durur
+Sıfırdan yazılan 64-bit işletim sistemi (bitirme projesi): x86_64 PC'de eski BIOS ile, Raspberry Pi 4'te GPU
+firmware'i ile açılır; yükleyici, kernel ve kernel'in kütüphanesi tamamen bizim kodumuzdur. Önceki UEFI/gnu-efi sürümü `uefi-son` git etiketinde durur
 (yalnızca fikir için bakılır, kod taşınmaz; bu sürüm baştan ve daha sade yazılıyor).
 **OS'in kendisi tamamen İngilizce** (kod, yorumlar, mesajlar, komutlar); bu belgeler Türkçe.
 
 ## Hedef platform
 | Platform | Mimari | Durum |
 |---|---|---|
-| **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif |
-| Raspberry Pi | aarch64 | **Askıda** — model ve boot yöntemi kararlaştırılmadı; Pi'ye özgü kod yazılmaz |
+| **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif, **referans platform** (K18) |
+| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | QEMU `raspi4b`'de tüm sistem çalışıyor; gerçek donanımda **denenmedi** |
 
 ## Durum
 Aşamalara esnek bakılıyor: kullanıcı birkaç aşamayı tek seferde isteyebilir. Yine de her iş paketi
@@ -37,10 +37,21 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
 - [x] **Çalıştırılabilir biçim** (`include/exe.h`): 16 baytlık başlık (`EXE1`, toplam bellek) + düz imaj
 - [x] **OS içinde C**: `edit` (satır editörü) + `cc` (C alt kümesi → x86-64 makine kodu → çalıştırılabilir dosya);
       programların C kütüphanesi `fs/system/libc.c` (printf, malloc...), `cc` ile derlenir; `x.c` yazınca derle+çalıştır
-- [x] Komut satırı: `help clear echo[>file] mem screen font uptime ls cat rm cp run ps kill divzero`; yerleşik
+- [x] Komut satırı: `help clear echo[>file] mem screen font uptime ls cat rm cp run ps kill fault`; yerleşik
       olmayan her sözcük program adıdır, sonuna `&` arka planda çalıştırır
+- [x] **USB klavye** (`kernel/usb.c`): PCI'da xHCI denetleyicisi, halkalar, port sıfırlama, cihaz adresleme, HID
+      "boot" klavye raporu → ortak Türkçe Q tablosu (`kernel/keymap.c`); kesme yerine her saat tikinde yoklama (K22)
+
+**Pi 4 taşıması** (K18-K21; kullanıcı tek seferde istedi, her paket ayrı commit, x86 `make test` hiç bozulmaz)
+- [x] A yorum düzeltmeleri · [x] 0 kararlar + `ARCH` altyapısı
+- [x] 1 aarch64 açılışı + PL011 UART · [x] 2 istisnalar, GIC-400, generic timer · [x] 3 mailbox → `boot_info`, HDMI ekran
+- [x] 4 MMU, heap, görevler · [x] 5 EL0 + `svc`, programlar, SD kart + FAT, UART klavye · [x] 6 UART zincirleme yükleyici
+- [x] 7 `cc` aarch64 arka ucu · [~] 8 **USB klavye**: xHCI + HID ortak kodda, x86 QEMU'da sınandı;
+      **Pi'de eksik**: BCM2711 PCIe denetleyicisi + VL805 firmware bildirimi (mailbox) — `arch/aarch64/pci.c` şimdilik
+      "cihaz yok" döner. Pi'de sıradaki iş bu (yalnızca gerçek donanımda sınanabilir; QEMU `raspi4b`'de PCIe yok)
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
+- [ ] Pi'yi gerçek donanımda açmak (aşağıda "Raspberry Pi 4"), sonra Pi USB klavye (PCIe + VL805)
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
 - [ ] `cc`: struct, switch, unsigned; tam ekran editör (ok tuşları, imleç konumlama)
 - [ ] FAT: alt dizinler ve uzun adlar (LFN); higher-half kernel, `syscall/sysret`
@@ -57,6 +68,11 @@ BIOS → Stage 1 (0x7C00, 512 B, real mode): diskten Stage 2'yi ve kernel'i okur
          seri + ekran → arch_init (GDT/TSS, IDT, PIC/PIT, klavye) → pmm_init → arch_paging_init (CR3)
          → heap_init → task_init → selftest → fs_init → sti → komut satırı (görev 0 "shell")
 ```
+- **Pi 4:** GPU firmware'i (`start4.elf`) SD kartın ilk bölümünden `config.txt`'yi ve `kernel8.img`'i okur, çekirdeği
+  `0x80000`'a koyup 4 çekirdeği EL2'de başlatır → `entry.S`: 1-3. çekirdekler uyur, EL2 → EL1, .bss, yığın →
+  `boot.c`: mailbox'tan bellek boyutu + 1024×768×32 framebuffer → aynı `boot_info` → aynı `kernel_main`
+  (arch_init = istisna vektörleri, GIC-400, generic timer, UART kesmesi). İsteğe bağlı: `kernel=loader.img` ile
+  önce UART zincirleme yükleyici açılır, çekirdeği seri porttan alır (`make ARCH=aarch64 send`).
 - **Diskler** (birincil IDE kanalı):
 
 | Disk | Dosya | İçerik | Ömür |
@@ -64,6 +80,9 @@ BIOS → Stage 1 (0x7C00, 512 B, real mode): diskten Stage 2'yi ve kernel'i okur
 | 0 (ana) | `build/os.img` (9 MiB) | sektör 0 stage1, 1-4 stage2, `kernel.bin`; **LBA 2048'den** "system" FAT16 bölümü (8 MiB, salt okunur): programlar + `fs/system/*` | her `make`'te yeniden |
 | 1 (yardımcı) | `user.img` (16 MiB, proje kökü) | "user" FAT16 bölümü (yazılabilir), ilk içerik `fs/user/*` | **kalıcı**: yalnızca yoksa oluşur, `make clean` silmez, `make reset-disk` sıfırlar |
 
+  Pi: tek SD kart (`build/aarch64/sd.img`, 64 MiB, MBR): bölüm 1 = "system" FAT16 (16 MiB, Pi'nin açılış bölümü:
+  firmware + `config.txt` + `kernel8.img` + `loader.img` + programlar), bölüm 2 = "user" FAT16. Disk 0 = tüm kart,
+  disk 1 = bölüm 2 (`sd.c` MBR'den bulur). QEMU kartı `EMMC`'ye, gerçek Pi 4 `EMMC2`'ye bağlar; sürücü ikisini de dener.
   Parça boyutları Makefile'dan `-D` ile verilir; kernel 1 MiB'ı aşarsa derleme durur. `make test` kullanıcı diskinin
   temiz bir kopyasını (`build/test-disk.img`) kullanır.
 - **Kernel:** düz binary, `0x100000`'a bağlı, `_start` ilk bayt. **Programlar:** `0x8000000000`'a bağlı, 16 baytlık
@@ -87,6 +106,12 @@ Sanal (kernel'in sayfa tabloları, `arch/x86_64/paging.c`):
 | `0x40_0000_0000` (256 GiB) | 0 | heap (8 MiB) |
 | `0x80_0000_0000` (512 GiB) | 1 | **kullanıcı programı**: başlık + kod + veri + `.bss` (başlıktaki boyut kadar, ≤ 8 MiB); 1 GiB üstünde argüman (256 B) ve 64 KiB yığın — her programın kendi PML4[1]'i |
 Çekirdek yarısı (PML4[0]) tüm adres alanlarında ortaktır ama U=0 olduğu için programlara kapalıdır.
+USB denetleyicisinin yazmaçları (PCI BAR0) kullanılırken birebir ve önbelleksiz (`MAP_DEVICE`) eşlenir.
+
+Pi 4 (`arch/aarch64/paging.c`): aynı 4 seviye / 4 KiB yapı ve aynı sanal yerleşim (L0[1] = program, heap 256 GiB).
+Fiziksel: kernel `0x80000`, RAM firmware'in bildirdiği ilk bölge (~1 GiB altı, GPU payı hariç), çevre birimleri
+`0xFE000000–` (UART `0xFE201000`, mailbox `0xFE00B880`, SD `0xFE300000`/`0xFE340000`), GIC-400 `0xFF840000`;
+bunlar "device" bellek türüyle (MAIR 1), framebuffer önbelleksiz (MAIR 2) eşlenir.
 
 ## `boot_info` sözleşmesi (`include/boot_info.h`)
 Bootloader yazar, kernel okur; adres RDI'da. İçerik: `magic`, `version`, framebuffer (taban, boyut, genişlik,
@@ -105,7 +130,7 @@ kümesi ve boyutu 32 baytlık dizin girdisinde. Tür küme sayısıyla belirleni
 - Ad önce kullanıcı, sonra sistem bölümünde aranır. Linux aynı diskleri okuyabilir: `mdir -i user.img ::`,
   `mtype -i user.img ::test.c`, `fsck.fat -n user.img`.
 
-## Sistem çağrıları (`include/syscall.h`, `int 0x80`; RAX = no, RDI/RSI/RDX = argümanlar)
+## Sistem çağrıları (`include/syscall.h`; x86: `int 0x80`, RAX = no, RDI/RSI/RDX = argümanlar; Pi: `svc #0`, X8 = no, X0-X2)
 | No | Çağrı | Açıklama |
 |---|---|---|
 | 0-4 | `exit(kod)` `write(metin, n)` `sleep(ms)` `uptime()` `getpid()` | temel |
@@ -117,8 +142,11 @@ Her kullanıcı adresi (programın kendi `U` sayfası mı?) denetlenir; tek ça�
 ## Programlar ve C derleyicisi
 Sistem bölümü: `hello` · `greet` (read) · `counter` (sleep, arka plan) · `spin` (kesintili zamanlayıcı) · `crash`
 (bellek koruması) · `minish` (spawn/wait) · `edit` (satır editörü: `p`, `i [n]`, `c n`, `d n`, `w`, `q`) · `cc` · `libc.c`.
-**`cc`** (`user/cc.c`, chibicc'nin aşamaları): sözcükleyici → tipli AST → yığın makinesi tarzı x86-64 kodu (her ifade
-RAX'ta, ikili işleçte sağ taraf yığına) → bağlama (çağrı ve adres düzeltmeleri). Assembler yok, komutlar bayt bayt.
+**`cc`** (`user/cc.c`, chibicc'nin aşamaları): sözcükleyici → tipli AST → yığın makinesi tarzı makine kodu (her ifade
+RAX / X0'da, ikili işleçte sağ taraf yığına) → bağlama (çağrı ve adres düzeltmeleri). Assembler yok, komutlar bayt bayt.
+Yalnızca kod üretimi işlemciye bağlı: `cc.c` ne yapılacağını söyler (it, yükle, karşılaştır, atla), arka uç nasıl
+yapılacağını: `user/cc-x86_64.c` / `user/cc-aarch64.c` (`cc` hangi işlemci için derlendiyse o). aarch64'te 64 bitlik
+sabitler kodun içinde "literal" olarak durur; sıfıra bölme tuzak kurmaz, 0 verir.
 Desteklenen C: `int` (64 bit) / `long`, `char`, `void`, işaretçi, (çok boyutlu) dizi, global/yerel değişken, (özyinelemeli,
 değişken argümanlı) fonksiyon, if/else, while, do/while, for, break, continue, return, tüm aritmetik/bit/mantık/
 karşılaştırma işleçleri, `?:`, bileşik atama, `++/--`, `&`, `*`, `[]`, `sizeof`, cast, metin/karakter sabiti.
@@ -126,7 +154,8 @@ Yok: struct/union/enum, float, unsigned, switch, goto, fonksiyon işaretçisi, �
 Çağrı düzeni bizim: argümanlar sağdan sola itilir (`printf` C'de yazılabilsin diye), dönüş RAX.
 Kullanım: `edit test.c` → `test.c` (derle + çalıştır) ya da `cc test.c` → `test`. Örnekler `fs/user/`:
 `welcome.c`, `sum.c`, `primes.c`, `guess.c`. Derleyici testleri: `tests/cc_test.c` (37 kontrol), `make test-cc`
-(ana makinede: `tests/host/` derleyiciyi Linux'ta çalıştırır, çıktıyı sistem çağrılarını taklit ederek koşturur).
+(ana makinede: `tests/host/` derleyiciyi Linux'ta çalıştırır, çıktıyı sistem çağrılarını taklit ederek koşturur;
+yalnızca x86 arka ucu). aarch64 arka ucu Pi testinde OS'in içinde sınanır (`cc_test.c` SD karta kopyalanır).
 
 ## Dosya haritası
 ```
@@ -140,7 +169,18 @@ arch/x86_64/  x86_64.h        iç başlık: struct regs, seçiciler, in/out, MSR
               isr.asm         256 kesme saplaması        irq.c       PIC, PIT, EOI, sahte IRQ
               switch.asm      bağlam değişimi, halka 3   cpu.c       arch_init, kesme bayrağı, yığın hazırlığı
               paging.c        sayfa tabloları, NX, PAT   ata.c       ATA PIO okuma/yazma, iki disk
-              serial.c        COM1                       keyboard.c  PS/2 IRQ, Türkçe Q, Ctrl
+              serial.c        COM1                       keyboard.c  PS/2 IRQ, değiştirici tuşlar
+              pci.c           PCI yapılandırma alanı (0xCF8/0xCFC)
+arch/aarch64/ aarch64.h       iç başlık: struct regs, MMIO, sistem yazmaçları
+              entry.S         _start, çekirdek park, EL2→EL1   linker.ld  0x80000
+              vectors.S       istisna vektör tablosu     exception.c istisna raporu, svc, dağıtıcı
+              irq.c           GIC-400, generic timer     cpu.c       arch_init, DAIF, yığın hazırlığı
+              switch.S        bağlam değişimi, EL0'a geçiş  paging.c  çeviri tabloları, MAIR
+              boot.c          boot_info'yu doldurur      mailbox.c   GPU firmware'i ile konuşma
+              serial.c        PL011 UART (çıkış + klavye)   sd.c     SDHCI SD kart sürücüsü
+              pci.c           şimdilik "cihaz yok" (PCIe yok)  config.txt  firmware ayarları
+              loader/         loader.S (UART zincirleme yükleyici), send-kernel.sh (PC tarafı)
+arch/<arch>/  arch.mk, run.sh mimarinin derleme kuralları ve QEMU testi
 kernel/include/arch.h         ortak kodun mimariden istediği her şey (+ kernel_* geri çağrıları)
 kernel/  main.c     açılış sırası          pmm.c      bitmap sayfa ayırıcı     heap.c   kmalloc/kfree
          task.c     görevler, zamanlayıcı, bekleme kanalları, wait/zombi
@@ -148,16 +188,20 @@ kernel/  main.c     açılış sırası          pmm.c      bitmap sayfa ayırı
          tty.c      klavye tamponu, satır düzenleme, ön plan, Ctrl+C
          fat.c      FAT16 (iki bölüm)       shell.c    komut satırı             memmap.c E820 tablosu
          console.c  seri + ekran           fbcon.c    metin konsolu            fb.c     piksel çizimi
+         usb.c      xHCI + USB HID klavye  keymap.c   Türkçe Q (PS/2 ve USB ortak)
          font.c     gömülü PSF fontlar     panic.c    panic/kassert            selftest.c açılış testleri
 kernel/lib/   string.c, utf8.c, kprintf.c (libc yerine)
-user/         ulib.h/.c (sistem çağrıları, _start, print, mem*/str*), user.ld, programlar (*.c), cc.c (derleyici)
+user/         ulib.h/.c (sistem çağrıları, _start, print, mem*/str*), user.ld, programlar (*.c), cc.c (derleyici),
+              cc-x86_64.c / cc-aarch64.c (derleyicinin arka uçları, cc.c içine #include edilir)
 fs/system/    sistem bölümüne konan dosyalar (libc.c, readme.txt)   fs/user/  kullanıcı diskinin ilk içeriği
 tests/        cc_test.c (derleyici testi), run_cc_test.sh, host/ (derleyiciyi Linux'ta çalıştıran yardımcılar)
 Os_docs/      planlama belgeleri ve referans uygulama (salt okunur kaynak)
-build/        çıktılar (git'e girmez): os.img, kernel.elf, user/*.elf, programs/, system.fs, user-empty.img,
-              test-disk.img, cctest/, serial*.log, screen1..4.png              user.img: kalıcı kullanıcı diski
+build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4.png · aarch64: kernel8.img, loader.img,
+              sd.img, sdcard.img (+ firmware/), test-sd.img, screen1..3.png · ortak: kernel.elf, programs/,
+              system.fs, user-empty.img, serial*.log; build/cctest/    user.img: kalıcı x86 kullanıcı diski
 ```
-Tek mimari varken `ARCH` / `config.mk` gibi çoklu mimari altyapısı **kurulmaz**; ortak/mimariye özel ayrımı korunur.
+İki mimari: `make ARCH=x86_64|aarch64` (varsayılan x86_64), çıktılar `build/<arch>/`, mimariye özgü kurallar
+`arch/<arch>/arch.mk` (K20). Ortak koda `#ifdef` serpiştirilmez; fark `arch.h` arkasında kalır.
 
 ## Mimari kararlar
 - BIOS + kendi iki aşamalı NASM yükleyicimiz; gerekçe `Os_docs/.../docs/02` §2 ve `docs/09` K1.
@@ -181,28 +225,41 @@ Tek mimari varken `ARCH` / `config.mk` gibi çoklu mimari altyapısı **kurulmaz
 - **Görev yaşamı:** biten görevin ebeveyni varsa çıkış kodu alınana kadar zombi kalır; yoksa hemen toplanır.
   Arka plan (`&`) programları sahipsizdir. Durdurulan/hata yapan programın çıkış kodu 255.
 - **Klavye:** sürücü yalnızca tuşu çevirir; tampon, ön plan ve Ctrl+C `kernel/tty.c`'de. Açılış sürerken basılan
-  tuşlar bilerek atılır (8042 tamponu boşaltılır).
+  tuşlar bilerek atılır (8042 tamponu boşaltılır). Üç kaynak: PS/2 (x86), USB (xHCI, ortak kod; tuş konumları PS/2
+  "set 1" numarasına çevrilir, düzen `keymap.c`'de ortak), seri port (Pi: terminal UTF-8 gönderir, düzen terminalde).
+  Bir tuş görevi değiştirebilir (Ctrl+C programı durdurur): bu yüzden EOI / sonraki USB rapor isteği tuştan **önce**.
 - **Disk:** birincil IDE kanalı, ana + yardımcı disk, PIO; dosya sistemi adımları arasında FLUSH CACHE bariyeri.
   `pc` makinesinde çalışır; `q35` AHCI kullandığı için orada iki bölüm de bağlanamaz, sistemin geri kalanı çalışır.
 - **Kullanıcı programları:** `.bss` dosyaya girmez; başlıktaki `memory_size` kadar sıfırlanmış sayfa eşlenir.
   gcc ile derlenen programlarda heap yok (sabit diziler); `cc` ile derlenenlerde libc'nin 256 KiB'lık `malloc`'u var.
 - Fontlar derlemede `/usr/share/consolefonts`'tan açılıp `.incbin` ile gömülür.
 - Test: QEMU başsız, seri port logu + `screendump`; GDB + QEMU gdbstub (`hbreak` kullan).
+- **Pi farkları:** istisnalar VBAR_EL1 tablosundan, sistem çağrısı `svc` (ESR EC 0x15), kesmeler GIC-400 üzerinden
+  (EOI işleyiciden önce), zamanlayıcı çekirdeğin sanal zamanlayıcısı; programlar için yığın hizalama denetimi kapalı
+  (SCTLR.SA0), `cc` 8 baytlık itmeler yapabilsin diye; kod yazıldıktan sonra komut önbelleği temizlenir
+  (`arch_code_written`). Tek çekirdek çalışır.
 - `make test`: önce `make test-cc` (derleyici + örnekler ana makinede), sonra `run.sh --test` monitörden `sendkey` ile
   gerçek tuşlar gönderir; QEMU'yu iki kez başlatır: 1 klavye · 2 font + kaydırma · 3 programlar, arka plan, bellek
   koruması · 4 `read`, Ctrl+C, `minish` (spawn/wait) · 5 dosya komutları, **editörle C yazıp OS içinde derleme ve
   çalıştırma** · 6 ana makinede `fsck.fat` + `mtype`, yeniden açılışta derlenmiş programın kalıcılığı · 7 çekirdek
-  istisnası. `build/screen1..4.png`'yi **açıp bak**. `run.sh`'deki `type_text` metni Türkçe Q'ya göre fiziksel
+  istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off -device qemu-xhci -device usb-kbd`).
+  aarch64 (`raspi4b`): tuşlar seri porttan; 1 klavye · 2 font · 3 programlar · 4 read/Ctrl+C/minish · 5 dosyalar, editör,
+  `cc` ve OS içinde `cc_test.c` · 6 fsck + yeniden açılış · 7 istisna · 8 zincirleme yükleyiciyle açılış.
+  `build/<arch>/screen*.png`'yi **açıp bak**. `run.sh`'deki `type_text` metni Türkçe Q'ya göre fiziksel
   tuşlara çevirir (ör. `semicolon` = ş, `i` = ı, `apostrophe` = i, `alt_r-7` = {, `shift-backslash` = ;).
 
 ## Taşınabilirlik
 - Ortak kernel mantığı (bellek yöneticisi, heap, çizim, veri yapıları) `asm`/port I/O içermez.
-- Mimariye özel her şey `arch/x86_64/` altında, küçük bir arayüz başlığının arkasında.
+- Mimariye özel her şey `arch/<arch>/` altında, küçük bir arayüz başlığının (`kernel/include/arch.h`) arkasında.
 - Sabit genişlikli tipler (`uint64_t`...); `long` boyutuna güvenilmez.
 - Seri port (COM1) temel debug kanalıdır.
 
 ## Ortam
-- **WSL2.** gcc 15.2, binutils 2.46, nasm 3.01, QEMU 10.2.1, gdb 17.1, dosfstools 4.2, mtools 4.0.49.
+- **WSL2.** gcc 15.2, binutils 2.46, nasm 3.01, QEMU 10.2.1, gdb 17.1, dosfstools 4.2, mtools 4.0.49;
+  aarch64: `gcc-aarch64-linux-gnu`, `binutils-aarch64-linux-gnu`, `qemu-system-arm` (`qemu-aarch64` kullanıcı modu yok:
+  aarch64 programları ana makinede çalıştırılamaz). Pi firmware'i ilk `make ARCH=aarch64 sdcard`'da `curl` ile iner.
+- QEMU `raspi4b`: `-kernel`'i `0x80000`'a yükleyip EL2'de başlatır (firmware'i taklit eder); PL011 için CR'de
+  UARTEN/TXE açılmalı; SD kart EMMC'de (`0xFE300000`); PCIe/xHCI yok. RAM 1 GiB altı, açılış sonrası ≈949 MiB boş.
   Gerekenler: `gcc binutils nasm make qemu-system-x86 dosfstools mtools`;
   font gerekince `console-setup-linux` (`/usr/share/consolefonts/Lat15-Terminus16.psf.gz`; Türkçe ğ/ı/İ için Lat15-* veya Uni2-*, Lat2-*'de yok).
 - gnu-efi ve OVMF **artık gerekmez**.
@@ -215,6 +272,15 @@ Tek mimari varken `ARCH` / `config.mk` gibi çoklu mimari altyapısı **kurulmaz
   c4 kaynağıyla doğrulandı (kod alınmadı).
 - Görsel kontrol: parlak renkler küçük ölçekte beyaz gibi görünür; şüphede PNG piksel değerine bak.
 
-## Raspberry Pi (askıda)
-Karar verilirse ayrı bir yükleyici aynı `boot_info`'yu doldurur. Claude yalnızca `build/` altında dosya üretir;
-SD karta **kullanıcı** yazar. O zamana kadar Pi'ye özgü kod yazılmaz.
+## Raspberry Pi 4 (gerçek donanım — henüz denenmedi)
+Claude yalnızca `build/` altında dosya üretir; SD karta **kullanıcı** yazar.
+1. `make ARCH=aarch64 sdcard` → `build/aarch64/sdcard.img` (firmware dahil). Karta yazma: Windows'ta Raspberry Pi
+   Imager ("Use custom") ya da Linux'ta `sudo dd if=build/aarch64/sdcard.img of=/dev/sdX bs=4M conv=fsync`
+   (`sdX`'i `lsblk` ile **dikkatle** seç: yanlış disk silinir).
+2. Seri bağlantı: **3.3 V** USB-TTL dönüştürücü (5 V Pi'yi bozar). Pi pin 6 = GND, pin 8 = GPIO14 (TX) → dönüştürücünün
+   RX'i, pin 10 = GPIO15 (RX) → dönüştürücünün TX'i. Terminal: 115200 baud, 8N1, akış denetimi yok
+   (`picocom -b 115200 /dev/ttyUSB0`, Windows'ta PuTTY). WSL2'de USB aygıtı için `usbipd-win` gerekir
+   (`usbipd attach --wsl --busid ...`).
+3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye = seri terminal (USB klavye Pi'de henüz yok).
+4. Hızlı deneme döngüsü: `config.txt`'de `kernel=loader.img` satırını aç; Pi açılınca "loader: ready" der;
+   PC'de `make ARCH=aarch64 send DEV=/dev/ttyUSB0` yeni çekirdeği gönderir (terminal programı o sırada kapalı olmalı).

@@ -5,7 +5,7 @@
  *   serial port, screen      -> so that errors can be seen
  *   GDT/IDT/PIC (arch_init)  -> CPU exceptions are reported from now on
  *   PMM -> paging -> heap -> tasks (each one builds on the previous)
- *   self-tests, disks, enable interrupts -> command line (continues as the "shell" task)
+ *   self-tests, disks, USB keyboard, enable interrupts -> command line (the "shell" task)
  */
 #include <stddef.h>
 
@@ -22,6 +22,7 @@
 #include "selftest.h"
 #include "shell.h"
 #include "task.h"
+#include "usb.h"
 
 /* The boot_info layout must match the BI_* constants in boot/stage2.asm. */
 _Static_assert(offsetof(struct boot_info, version) == 8, "BI_VERSION");
@@ -33,11 +34,10 @@ _Static_assert(offsetof(struct boot_info, mem_region_count) == 56, "BI_MEM_COUNT
 _Static_assert(offsetof(struct boot_info, mem_map) == 64, "BI_MEM_MAP");
 _Static_assert(sizeof(struct mem_region) == 24, "an E820 entry is 24 bytes");
 
-_Noreturn void kernel_main(struct boot_info *bi);
-
 static void print_banner(void)
 {
-    const char *title = "A from-scratch OS (x86_64, BIOS)";
+    char title[48];
+    ksnprintf(title, sizeof(title), "A from-scratch OS (%s)", arch_name);
     fbcon_set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
     kprintf("┌──────────────────────────────────────────┐\n");
     kprintf("│ %-40s │\n", title);
@@ -77,6 +77,7 @@ void kernel_main(struct boot_info *bi)
     kprintf("Memory: %lu MiB free; interrupts, paging, heap and tasks ready\n",
             pmm_free_pages() * PAGE_SIZE / (1024 * 1024));
     fs_init();
+    usb_init();
     arch_enable_interrupts();
     kprintf("Kernel ready.\n");
     shell_run(bi);
