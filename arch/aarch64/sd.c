@@ -94,6 +94,11 @@
 #define TRANSFER_HZ     12500000
 #define CLOCK_ID_EMMC2  12              /* Mailbox clock number of EMMC2 */
 #define TIMEOUT         1000000
+/* How long a data command may take. A card may keep the data line busy while it stores a
+ * written block: up to 250 ms for SDHC, 500 ms for SDXC (SD Physical Layer Simplified
+ * Specification, 4.6.2.2). The limit used to be a count of register reads (~0.2 s in QEMU)
+ * and a write on the real Pi once timed out; with this one the error has not come back. */
+#define WAIT_MS         1000
 #define OP_COND_TRIES   1000
 #define TRANSFER_TRIES  3
 #define RETRY_WAIT_MS   10
@@ -109,11 +114,20 @@ static uint32_t failed_status;          /* REG_INTERRUPT when wait_for last fail
 static uint32_t reg(uint32_t offset) { return mmio_read(base + offset); }
 static void set_reg(uint32_t offset, uint32_t value) { mmio_write(base + offset, value); }
 
+/* Time limits use the generic timer's counter (CNTPCT_EL0, CNTFRQ_EL0 ticks per second). */
+static uint64_t deadline(uint32_t ms)
+{
+    return read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) * ms / 1000;
+}
+
+static bool past(uint64_t when) { return read_sysreg(cntpct_el0) >= when; }
+
 /* Waits until any of the bits is set in REG_INTERRUPT (and clears them); false on an error
  * (the command and data lines are then reset) or a timeout. */
 static bool wait_for(uint32_t bits)
 {
-    for (int i = 0; i < TIMEOUT; i++) {
+    uint64_t limit = deadline(WAIT_MS);
+    while (!past(limit)) {
         uint32_t status = reg(REG_INTERRUPT);
         if (status & INT_ERROR) {
             failed_status = status;
@@ -136,8 +150,9 @@ static bool wait_for(uint32_t bits)
 static bool command(uint32_t index, uint32_t arg, uint32_t flags, uint32_t mode)
 {
     uint32_t inhibit = STATE_CMD_INHIBIT | (flags & CMD_DATA ? STATE_DATA_INHIBIT : 0);
-    for (int i = 0; reg(REG_STATE) & inhibit; i++)
-        if (i == TIMEOUT)
+    uint64_t limit = deadline(WAIT_MS);
+    while (reg(REG_STATE) & inhibit)
+        if (past(limit))
             return false;
     if (flags & CMD_DATA)
         set_reg(REG_BLOCK, SECTOR_SIZE | 1 << 16);
@@ -239,8 +254,8 @@ static bool transfer_tries(uint64_t lba, void *buf, bool write)
         if (transfer(lba, buf, write))
             return true;
         card_ready();
-        uint64_t until = read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) * RETRY_WAIT_MS / 1000;
-        while (read_sysreg(cntpct_el0) < until)     /* The generic timer's counter */
+        uint64_t until = deadline(RETRY_WAIT_MS);
+        while (!past(until))
             ;
     }
     kprintf("sd: %s of sector %lu failed, interrupt 0x%x (0 = timeout)\n",
