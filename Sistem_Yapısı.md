@@ -287,7 +287,9 @@ Claude yalnızca `build/` altında dosya üretir; SD karta **kullanıcı** yazar
 3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye = seri terminal (USB klavye Pi'de henüz yok).
 4. Hızlı deneme döngüsü: `config.txt`'de `kernel=loader.img` satırını aç; Pi açılınca "loader: ready" der;
    PC'de `make ARCH=aarch64 send DEV=/dev/ttyUSB0` yeni çekirdeği gönderir (terminal programı o sırada kapalı olmalı).
-   Kullanıcının kartında bu satır **açık**: her güç verişte çekirdek seri porttan gönderilir.
+   Kullanıcının kartında bu satır kapalı: kart düzeltilmiş `kernel8.img` ile tek başına açılır (Windows'ta dosya kopyalanarak güncellendi).
 5. Kullanıcının düzeni: kart Windows'ta USB okuyucuyla yazıldı; USB-TTL (CH343) Windows'ta **COM9**. usbipd kurulu
    değil: Claude COM9'u WSL'den `powershell.exe` + `System.IO.Ports.SerialPort` ile okur/yazar ve çekirdeği aynı
    protokolle (`send-kernel.sh` biçimi) gönderir. Güç: telefon şarjı (firmware gerilim düşüşü bildirmedi).
+   Monitör/klavye yokken Pi PuTTY ile kullanılır (Serial, COM9, 115200, flow control **None**, UTF-8); COM9'u aynı
+   anda tek program açabilir.
