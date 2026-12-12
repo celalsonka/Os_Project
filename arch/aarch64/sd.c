@@ -9,7 +9,7 @@
  * Start-up (the SD "initialisation" sequence): reset the controller, give the card power and a
  * slow 400 kHz clock, CMD0 (go idle), CMD8 (voltage check), ACMD41 until the card is ready
  * (it also says whether it is "high capacity": addressed in blocks rather than bytes), CMD2 +
- * CMD3 (the card gets an address, RCA), CMD7 (select it); then a 25 MHz clock.
+ * CMD3 (the card gets an address, RCA), CMD7 (select it); then a faster clock (TRANSFER_HZ).
  * Disks: the whole card is disk 0 (the "system" FAT volume starts at FS_LBA, partition 1,
  * where the Pi firmware also finds kernel8.img); disk 1 starts at partition 2 (the "user"
  * volume), whose position is read from the partition table (MBR) in sector 0.
@@ -21,6 +21,7 @@
  */
 #include "arch.h"
 #include "aarch64.h"
+#include "kprintf.h"
 
 #define EMMC2_BASE      (PERIPHERAL_BASE + 0x340000)
 #define EMMC_BASE       (PERIPHERAL_BASE + 0x300000)
@@ -86,10 +87,16 @@
 #define STATUS_READY    (1 << 8)        /* R1: READY_FOR_DATA */
 
 #define INIT_HZ         400000          /* The card's identification phase runs at <= 400 kHz */
-#define TRANSFER_HZ     25000000        /* Default speed */
+/* The data clock. "Default speed" allows 25 MHz, but on a real Pi 4 (EMMC2) about 1 read in
+ * 20 then failed with a data CRC error; at 12.5 MHz none in 600 (measured 2026-12-12). Half
+ * the speed is still ~1.5 MB/s on the 1-bit bus, plenty for our files. Some errors remain
+ * later on: see transfer_tries. */
+#define TRANSFER_HZ     12500000
 #define CLOCK_ID_EMMC2  12              /* Mailbox clock number of EMMC2 */
 #define TIMEOUT         1000000
 #define OP_COND_TRIES   1000
+#define TRANSFER_TRIES  3
+#define RETRY_WAIT_MS   10
 #define WORDS           (SECTOR_SIZE / 4)
 #define MBR_PART2_LBA   (0x1BE + 16 + 8)        /* Partition table entry 2, start sector */
 
@@ -97,6 +104,7 @@ static uint64_t base;                   /* The controller in use; 0 = no card */
 static uint32_t rca;                    /* The card's relative address */
 static bool block_addressed;            /* High capacity: addresses are block numbers */
 static uint64_t user_lba;               /* Where partition 2 (disk 1) starts */
+static uint32_t failed_status;          /* REG_INTERRUPT when wait_for last failed; 0 = timeout */
 
 static uint32_t reg(uint32_t offset) { return mmio_read(base + offset); }
 static void set_reg(uint32_t offset, uint32_t value) { mmio_write(base + offset, value); }
@@ -108,6 +116,7 @@ static bool wait_for(uint32_t bits)
     for (int i = 0; i < TIMEOUT; i++) {
         uint32_t status = reg(REG_INTERRUPT);
         if (status & INT_ERROR) {
+            failed_status = status;
             set_reg(REG_INTERRUPT, INT_ALL);
             set_reg(REG_CONTROL, reg(REG_CONTROL) | RESET_LINES);
             while (reg(REG_CONTROL) & RESET_LINES)
@@ -119,6 +128,7 @@ static bool wait_for(uint32_t bits)
             return true;
         }
     }
+    failed_status = 0;
     return false;
 }
 
@@ -191,9 +201,8 @@ static bool init_card(uint32_t base_hz)
 
 static bool transfer(uint64_t lba, void *buf, bool write)
 {
-    if (!base)
-        return false;
     uint32_t address = block_addressed ? lba : lba * SECTOR_SIZE;
+    failed_status = 0;
     if (!command(write ? CMD_WRITE_BLOCK : CMD_READ_BLOCK, address,
                  RESP_48 | CMD_CRC_CHECK | CMD_INDEX_CHECK | CMD_DATA, write ? 0 : MODE_READ) ||
         !wait_for(write ? INT_WRITE_READY : INT_READ_READY))
@@ -206,6 +215,37 @@ static bool transfer(uint64_t lba, void *buf, bool write)
             words[i] = reg(REG_DATA);
     }
     return wait_for(INT_DATA_DONE);
+}
+
+/* Waits until the card reports "ready for data" (CMD13, SEND_STATUS). */
+static bool card_ready(void)
+{
+    for (int i = 0; i < TIMEOUT; i++) {
+        if (!command(CMD_SEND_STATUS, rca << 16, RESP_48 | CMD_CRC_CHECK | CMD_INDEX_CHECK, 0))
+            return false;
+        if (reg(REG_RESPONSE) & STATUS_READY)
+            return true;
+    }
+    return false;
+}
+
+/* On a real Pi 4 a block sometimes arrives damaged (data CRC / end bit error). Asking again
+ * at once failed every time; asking the card's status and waiting a moment first worked every
+ * time (23 of 23, measured 2026-12-12). Why the bus needs that pause we have not found out.
+ * QEMU's card never fails. If all tries fail, say what the controller reported. */
+static bool transfer_tries(uint64_t lba, void *buf, bool write)
+{
+    for (int i = 0; i < TRANSFER_TRIES; i++) {
+        if (transfer(lba, buf, write))
+            return true;
+        card_ready();
+        uint64_t until = read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) * RETRY_WAIT_MS / 1000;
+        while (read_sysreg(cntpct_el0) < until)     /* The generic timer's counter */
+            ;
+    }
+    kprintf("sd: %s of sector %lu failed, interrupt 0x%x (0 = timeout)\n",
+            write ? "write" : "read", lba, failed_status);
+    return false;
 }
 
 /* Finds the card (EMMC2, then EMMC) and the user partition. Called once, at the first access. */
@@ -225,7 +265,7 @@ static void sd_init(void)
             base = 0;
     }
     uint8_t mbr[SECTOR_SIZE] __attribute__((aligned(4)));
-    if (base && transfer(0, mbr, false))
+    if (base && transfer_tries(0, mbr, false))
         user_lba = mbr[MBR_PART2_LBA] | mbr[MBR_PART2_LBA + 1] << 8 |
                    mbr[MBR_PART2_LBA + 2] << 16 | (uint32_t)mbr[MBR_PART2_LBA + 3] << 24;
 }
@@ -234,7 +274,7 @@ static void sd_init(void)
 static bool locate(int disk, uint64_t *lba)
 {
     sd_init();
-    if (disk == 1 && !user_lba)
+    if (!base || (disk == 1 && !user_lba))
         return false;
     if (disk == 1)
         *lba += user_lba;
@@ -243,12 +283,12 @@ static bool locate(int disk, uint64_t *lba)
 
 bool arch_disk_read(int disk, uint64_t lba, void *buf)
 {
-    return locate(disk, &lba) && transfer(lba, buf, false);
+    return locate(disk, &lba) && transfer_tries(lba, buf, false);
 }
 
 bool arch_disk_write(int disk, uint64_t lba, const void *buf)
 {
-    return locate(disk, &lba) && transfer(lba, (void *)buf, true);
+    return locate(disk, &lba) && transfer_tries(lba, (void *)buf, true);
 }
 
 /* A card stores a written block before it reports "ready for data" again (cards with a write
@@ -256,13 +296,5 @@ bool arch_disk_write(int disk, uint64_t lba, const void *buf)
 bool arch_disk_flush(int disk)
 {
     uint64_t lba = 0;
-    if (!locate(disk, &lba) || !base)
-        return false;
-    for (int i = 0; i < TIMEOUT; i++) {
-        if (!command(CMD_SEND_STATUS, rca << 16, RESP_48 | CMD_CRC_CHECK | CMD_INDEX_CHECK, 0))
-            return false;
-        if (reg(REG_RESPONSE) & STATUS_READY)
-            return true;
-    }
-    return false;
+    return locate(disk, &lba) && card_ready();
 }
