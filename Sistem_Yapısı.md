@@ -9,7 +9,7 @@ firmware'i ile açılır; yükleyici, kernel ve kernel'in kütüphanesi tamamen 
 | Platform | Mimari | Durum |
 |---|---|---|
 | **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif, **referans platform** (K18) |
-| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | QEMU `raspi4b`'de tüm sistem çalışıyor; gerçek donanımda **denenmedi** |
+| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | QEMU `raspi4b`'de ve **gerçek Pi 4'te** çalışıyor (2026-12-12; HDMI ekran ve USB klavye gerçek Pi'de henüz yok/görülmedi) |
 
 ## Durum
 Aşamalara esnek bakılıyor: kullanıcı birkaç aşamayı tek seferde isteyebilir. Yine de her iş paketi
@@ -49,9 +49,12 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
 - [x] 7 `cc` aarch64 arka ucu · [~] 8 **USB klavye**: xHCI + HID ortak kodda, x86 QEMU'da sınandı;
       **Pi'de eksik**: BCM2711 PCIe denetleyicisi + VL805 firmware bildirimi (mailbox) — `arch/aarch64/pci.c` şimdilik
       "cihaz yok" döner. Pi'de sıradaki iş bu (yalnızca gerçek donanımda sınanabilir; QEMU `raspi4b`'de PCIe yok)
+- [x] 9 **Gerçek Pi 4'te ilk açılış** (2026-12-12): firmware → çekirdek, komut satırı (seri), bellek, EMMC2 SD kart,
+      programlar, OS içinde `cc` ile derleme, zincirleme yükleyici. Bulunan tek hata SD okuma CRC hatalarıydı: veri saati
+      25 → 12,5 MHz, hatada kart durumu (CMD13) + 10 ms ara + yeniden deneme (`sd.c`, ölçümler yorumda)
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
-- [ ] Pi'yi gerçek donanımda açmak (aşağıda "Raspberry Pi 4"), sonra Pi USB klavye (PCIe + VL805)
+- [ ] Pi USB klavye (PCIe + VL805); Pi'de HDMI ekranı gözle doğrulamak
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
 - [ ] `cc`: struct, switch, unsigned; tam ekran editör (ok tuşları, imleç konumlama)
 - [ ] FAT: alt dizinler ve uzun adlar (LFN); higher-half kernel, `syscall/sysret`
@@ -272,7 +275,7 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   c4 kaynağıyla doğrulandı (kod alınmadı).
 - Görsel kontrol: parlak renkler küçük ölçekte beyaz gibi görünür; şüphede PNG piksel değerine bak.
 
-## Raspberry Pi 4 (gerçek donanım — henüz denenmedi)
+## Raspberry Pi 4 (gerçek donanım — 2026-12-12'de açıldı)
 Claude yalnızca `build/` altında dosya üretir; SD karta **kullanıcı** yazar.
 1. `make ARCH=aarch64 sdcard` → `build/aarch64/sdcard.img` (firmware dahil). Karta yazma: Windows'ta Raspberry Pi
    Imager ("Use custom") ya da Linux'ta `sudo dd if=build/aarch64/sdcard.img of=/dev/sdX bs=4M conv=fsync`
@@ -284,3 +287,7 @@ Claude yalnızca `build/` altında dosya üretir; SD karta **kullanıcı** yazar
 3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye = seri terminal (USB klavye Pi'de henüz yok).
 4. Hızlı deneme döngüsü: `config.txt`'de `kernel=loader.img` satırını aç; Pi açılınca "loader: ready" der;
    PC'de `make ARCH=aarch64 send DEV=/dev/ttyUSB0` yeni çekirdeği gönderir (terminal programı o sırada kapalı olmalı).
+   Kullanıcının kartında bu satır **açık**: her güç verişte çekirdek seri porttan gönderilir.
+5. Kullanıcının düzeni: kart Windows'ta USB okuyucuyla yazıldı; USB-TTL (CH343) Windows'ta **COM9**. usbipd kurulu
+   değil: Claude COM9'u WSL'den `powershell.exe` + `System.IO.Ports.SerialPort` ile okur/yazar ve çekirdeği aynı
+   protokolle (`send-kernel.sh` biçimi) gönderir. Güç: telefon şarjı (firmware gerilim düşüşü bildirmedi).
