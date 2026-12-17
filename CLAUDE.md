@@ -37,5 +37,7 @@ ama "mevcut kernel kodu korunur / selftest 85/85" gibi eski koda dayanan ifadele
 | Kod yazma/inceleme, kapsam şüphesi | `06-sadelik-kurallari.md` |
 | Mimari/yöntem kararı, karar günlüğü, aşama notu (tez) | `07`, `08`, `09` |
 | Takılınca karşılaştırma | `../referans/` (test edilmiş stage1/stage2/Makefile; kopyalama) |
+| "Daha önce ne yaptık?" / iş paketi bitti | `10-gelistirme-gunlugu.md` (en yeni üstte; paket bitince girdi ekle, kodla aynı commit) |
+| "X kimi çağırıyor, nerede?" (kod grafı) | `graphify explain "task_block"` · `graphify path "A" "B"` · `graphify query "..."`; çıktı `graphify-out/` (git'e girmez), C dosyaları için `graphify update .` (LLM yok, ücretsiz); asm/.S/.ld graf dışında |
 
 Oturum başında `Sistem_Yapısı.md` → **Durum** bölümünden nerede kaldığımızı oku; iş bitince o bölümü güncelle.
