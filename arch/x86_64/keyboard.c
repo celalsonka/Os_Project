@@ -42,6 +42,10 @@ static uint32_t handle_scancode(uint8_t sc)
     }
     bool released = sc & SC_RELEASE;
     uint8_t key = sc & ~SC_RELEASE;
+    /* Games get every key. The arrow keys are 0xE0 + the keypad 8/4/6/2 codes, so they arrive
+     * as those numbers. Some keyboards wrap the arrows in "fake" Shifts (0xE0 0x2A): skipped. */
+    if (!(extended && (key == SC_LEFT_SHIFT || key == SC_RIGHT_SHIFT)))
+        kernel_key_event(key, !released);
 
     if (extended) {             /* Of the prefixed keys only right Ctrl, AltGr and keypad Enter */
         extended = false;

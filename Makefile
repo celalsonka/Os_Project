@@ -46,8 +46,10 @@ KERNEL_OBJ := $(KERNEL_C:%.c=$(BUILD)/%.o) $(KERNEL_ASM:%.asm=$(BUILD)/%.asm.o) 
               $(KERNEL_S:%.S=$(BUILD)/%.S.o)
 
 # Programs are listed by hand: ulib.c is in user/ too but is a library, not a program.
-PROGRAMS     := hello greet counter spin crash minish edit cc
-SYSTEM_FILES := $(PROGRAMS:%=$(BUILD)/programs/%) $(wildcard fs/system/*) $(ARCH_SYSTEM_FILES)
+PROGRAMS     := hello greet counter spin crash minish edit cc colors bigprog doom
+DOOM_WAD     := user/doom/doom1.wad
+SYSTEM_FILES := $(PROGRAMS:%=$(BUILD)/programs/%) $(wildcard fs/system/*) $(ARCH_SYSTEM_FILES) \
+                $(DOOM_WAD)
 USER_FILES   := $(wildcard fs/user/*)
 
 # Embedded fonts: unpacked from the console-setup-linux package into build/<arch>/fonts/ (kernel/font.c).
@@ -148,6 +150,29 @@ $(BUILD)/user/ulib.o: USER_CFLAGS += -falign-functions=4
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(BUILD)/user/ulib.o user/user.ld
 	$(LD) $(LDFLAGS) -T user/user.ld $(filter %.o,$^) -o $@
 
+# ---- DOOM ----
+# DOOM (user/doom: the doomgeneric version of id Software's source, GPL) is a program made of
+# many files, with its own small C library and platform code in user/doom/port (ours).
+# -std=gnu99: DOOM's C dialect. Its own files are old C whose warnings are not ours to fix
+# (-w); port/ keeps all warnings. 320x200 is DOOM's native screen; the kernel enlarges it.
+DOOM_C   := $(wildcard user/doom/*.c user/doom/port/*.c)
+DOOM_OBJ := $(DOOM_C:%.c=$(BUILD)/%.o)
+$(DOOM_OBJ): USER_CFLAGS += -std=gnu99 -Iuser/doom -Iuser/doom/port/include \
+                            -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200
+$(filter-out $(BUILD)/user/doom/port/%,$(DOOM_OBJ)): USER_CFLAGS += -w
+
+$(BUILD)/user/doom.elf: $(DOOM_OBJ) $(BUILD)/user/ulib.o user/user.ld
+	$(LD) $(LDFLAGS) -T user/user.ld $(filter %.o,$^) -o $@
+
+# The game data of the shareware DOOM 1.9 (free to share unchanged; not in git; DOOM_WAD is set
+# above, next to PROGRAMS). Downloaded once (4 MiB) and checked against its MD5 checksum.
+DOOM_WAD_URL := https://cdn.jsdelivr.net/gh/Akbar30Bill/DOOM_wads@master/doom1.wad
+DOOM_WAD_MD5 := f0cefca49926d00903cf57551d901abe
+$(DOOM_WAD):
+	curl -fsSL -o $@.part $(DOOM_WAD_URL)
+	echo "$(DOOM_WAD_MD5)  $@.part" | md5sum -c --quiet
+	mv $@.part $@
+
 $(BUILD)/programs/%: $(BUILD)/user/%.elf
 	@mkdir -p $(dir $@)
 	$(OBJCOPY) -O binary $< $@
@@ -174,7 +199,7 @@ $(BUILD)/user-empty.img: $(USER_FILES)
 	$(call make_volume,$@,USER,$(USER_KIB),$(USER_FILES),$(USER_LBA))
 
 # Header dependencies written by -MMD; "-" ignores them when missing (first build, after clean).
--include $(KERNEL_OBJ:.o=.d) $(wildcard $(BUILD)/user/*.d)
+-include $(KERNEL_OBJ:.o=.d) $(wildcard $(BUILD)/user/*.d) $(DOOM_OBJ:.o=.d)
 
 # ---- Commands ----
 # "make test" tests both architectures one after the other: a change in the shared kernel

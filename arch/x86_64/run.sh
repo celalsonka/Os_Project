@@ -129,10 +129,14 @@ echo "2 fonts and scrolling ok"
 # 3) Programs, tasks, memory protection. Task ids: 1 = idle, then in order.
 run "ls" "  readme.txt "
 run "hello" "Hello! I am a program running in user mode"
-run "counter &" "\\[3\\] counter running in the background"
-run "ps" "  3 .*counter"
+run "colors" "colors: drew 60 frames"           # Pixels through the draw system call
+screenshot draw
+run "bigprog" "bigprog: 12 MiB program; .* same as whole"   # Big program, file read from any offset
+run "counter &" "\\[5\\] counter running in the background"
+run "ps" "  5 .*counter"
 wait_for "counter: 5"
 run "crash" "Program fault: #PF Page fault.*address 0x100000"
+wait_for "crash: the kernel refused a bad address"
 wait_for "\\[crash\\] exit code 255"
 echo "3 programs, multitasking and memory protection ok"
 
@@ -196,10 +200,23 @@ wait_for "\\[spin\\] exit code 255"
 echo "6b USB keyboard ok: Turkish Q, Shift, AltGr, Caps Lock and Ctrl+C through xHCI"
 screenshot 3
 
+# 6c) DOOM: a 17 MiB program of 80 files with its own C library, reading its 4 MiB game data
+#     with file_read_at, drawing frames (draw) and reading key presses and releases
+#     (key_event), here from the USB keyboard. Its menu is opened and the game quit with keys;
+#     the kernel then gives the screen back to the console, and the shell gets the keys again.
+run "doom" "I_InitGraphics: Auto-scaling"
+wait_for " adding doom1.wad"
+sleep 6                                     # The title screen, then the first demo
+screenshot doom
+keys esc; sleep 1; keys up; sleep 1; keys ret; sleep 1; keys y   # Menu > Quit Game > yes
+sleep 5                                     # DOOM waits 3 s after "yes" (its quit sound)
+run "echo doom done" "doom done"
+echo "6c DOOM ok: game data loaded, frames drawn, quit through its menu with key events"
+
 # 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)
 run "fault" "EXCEPTION: #PF Page fault.*address 0x0"
 wait_for "PANIC: CPU exception in the kernel"
 echo "7 exception handler ok"
 screenshot 4
 stop
-echo "PASSED. Screenshots: $BUILD/screen1..4.png"
+echo "PASSED. Screenshots: $BUILD/screen1..4.png, screendraw.png, screendoom.png"

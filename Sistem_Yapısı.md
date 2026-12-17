@@ -41,6 +41,12 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       olmayan her sözcük program adıdır, sonuna `&` arka planda çalıştırır
 - [x] **USB klavye** (`kernel/usb.c`): PCI'da xHCI denetleyicisi, halkalar, port sıfırlama, cihaz adresleme, HID
       "boot" klavye raporu → ortak Türkçe Q tablosu (`kernel/keymap.c`); kesme yerine her saat tikinde yoklama (K22)
+- [x] **DOOM** (sanal makinede, 2026-12-17; `user/doom/`): id Software'in kaynağı (doomgeneric, GPL) bizim sistemde
+      bir program olarak çalışır. Bizim yazdıklarımız: `draw` (resim çizme), `file_size`/`file_read_at` (dosyayı
+      istenen yerden okuma), `key_event` (tuş basma/bırakma olayları; PS/2 ve USB) çağrıları, 32 MiB program sınırı,
+      `user/doom/port/` (DOOM'un C kütüphanesi + platform kodu). Oyun verisi `doom1.wad` (shareware, git'e girmez,
+      `make` indirip MD5'ini denetler). Sanal PC'de oynanır (`make run` → `doom`); sanal Pi'de demo oynar (seri portta
+      basma/bırakma yok). Gerçek Pi'de oynamak için Pi USB klavye gerekiyor
 
 **Pi 4 taşıması** (K18-K21; kullanıcı tek seferde istedi, her paket ayrı commit, x86 `make test` hiç bozulmaz)
 - [x] A yorum düzeltmeleri · [x] 0 kararlar + `ARCH` altyapısı
@@ -54,7 +60,9 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       25 → 12,5 MHz, hatada kart durumu (CMD13) + 10 ms ara + yeniden deneme (`sd.c`, ölçümler yorumda)
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
-- [ ] Pi USB klavye (PCIe + VL805); Pi'de HDMI ekranı gözle doğrulamak
+- [ ] Pi USB klavye (PCIe + VL805; kod yazıldı, `git stash` + `~/Projeler/bitirme/pi-kart/pi4-usb-keyboard.patch`,
+      yeni SD kartla gerçek Pi'de denenecek; `usb.c`'ye DOOM için eklenen tuş olaylarıyla birleştirilmeli) → Pi'de DOOM;
+      Pi'de HDMI ekranı gözle doğrulamak
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
 - [ ] `cc`: struct, switch, unsigned; tam ekran editör (ok tuşları, imleç konumlama)
 - [ ] FAT: alt dizinler ve uzun adlar (LFN); higher-half kernel, `syscall/sysret`
@@ -107,7 +115,7 @@ Sanal (kernel'in sayfa tabloları, `arch/x86_64/paging.c`):
 | `0x1000 – RAM sonu` | 0 | tüm RAM birebir (sanal = fiziksel), izinler bölüme göre |
 | `0xFD000000…` | 0 | framebuffer, yazma birleştirmeli |
 | `0x40_0000_0000` (256 GiB) | 0 | heap (8 MiB) |
-| `0x80_0000_0000` (512 GiB) | 1 | **kullanıcı programı**: başlık + kod + veri + `.bss` (başlıktaki boyut kadar, ≤ 8 MiB); 1 GiB üstünde argüman (256 B) ve 64 KiB yığın — her programın kendi PML4[1]'i |
+| `0x80_0000_0000` (512 GiB) | 1 | **kullanıcı programı**: başlık + kod + veri + `.bss` (başlıktaki boyut kadar, ≤ 32 MiB); 1 GiB üstünde argüman (256 B) ve 64 KiB yığın — her programın kendi PML4[1]'i |
 Çekirdek yarısı (PML4[0]) tüm adres alanlarında ortaktır ama U=0 olduğu için programlara kapalıdır.
 USB denetleyicisinin yazmaçları (PCI BAR0) kullanılırken birebir ve önbelleksiz (`MAP_DEVICE`) eşlenir.
 
@@ -133,18 +141,22 @@ kümesi ve boyutu 32 baytlık dizin girdisinde. Tür küme sayısıyla belirleni
 - Ad önce kullanıcı, sonra sistem bölümünde aranır. Linux aynı diskleri okuyabilir: `mdir -i user.img ::`,
   `mtype -i user.img ::test.c`, `fsck.fat -n user.img`.
 
-## Sistem çağrıları (`include/syscall.h`; x86: `int 0x80`, RAX = no, RDI/RSI/RDX = argümanlar; Pi: `svc #0`, X8 = no, X0-X2)
+## Sistem çağrıları (`include/syscall.h`; x86: `int 0x80`, RAX = no, RDI/RSI/RDX/R10 = argümanlar; Pi: `svc #0`, X8 = no, X0-X3)
 | No | Çağrı | Açıklama |
 |---|---|---|
 | 0-4 | `exit(kod)` `write(metin, n)` `sleep(ms)` `uptime()` `getpid()` | temel |
 | 5 | `read(tampon, boyut)` | klavyeden bir satır; yalnızca ön plan görevi okur, diğerleri bekler |
 | 6-7 | `spawn(ad, argüman)` `wait(no)` | çocuk görev başlat / çıkış kodunu bekle (bu sürede klavye çocukta) |
 | 8-10 | `file_read(ad, tampon, n)` `file_write(ad, veri, n)` `file_delete(ad)` | bütün dosya (8.3 ad) |
-Her kullanıcı adresi (programın kendi `U` sayfası mı?) denetlenir; tek çağrıda en çok 64 KiB.
+| 11 | `draw(pikseller, en, boy)` | 0xRRGGBB resmi ekrana sığan en büyük tam katla büyütüp ortaya çizer (DOOM için); boyut sınırı 256 KiB değil, ekran |
+| 12-13 | `file_size(ad)` `file_read_at(ad, tampon, n, konum)` | dosyayı istenen bayttan okur (DOOM'un 4 MiB'lık oyun dosyası parça parça); sonda 0 |
+| 14 | `key_event()` | sıradaki tuş olayı: `KEY_EVENT_PRESSED` (0x100) \| tuş numarası ("set 1"), yoksa 0; ilk çağrıda satır girişi kapanır |
+Her kullanıcı adresi (programın kendi `U` sayfası mı?) denetlenir; tek çağrıda en çok 256 KiB (dosyalar bütün yazılır:
+DOOM'un en büyük kaydı 176 KiB).
 
 ## Programlar ve C derleyicisi
 Sistem bölümü: `hello` · `greet` (read) · `counter` (sleep, arka plan) · `spin` (kesintili zamanlayıcı) · `crash`
-(bellek koruması) · `minish` (spawn/wait) · `edit` (satır editörü: `p`, `i [n]`, `c n`, `d n`, `w`, `q`) · `cc` · `libc.c`.
+(bellek koruması) · `colors` (draw: renk geçişi + kayan kare) · `bigprog` (12 MiB program, `file_read_at`) · `doom` (`user/doom/README.md`) · `minish` (spawn/wait) · `edit` (satır editörü: `p`, `i [n]`, `c n`, `d n`, `w`, `q`) · `cc` · `libc.c`.
 **`cc`** (`user/cc.c`, chibicc'nin aşamaları): sözcükleyici → tipli AST → yığın makinesi tarzı makine kodu (her ifade
 RAX / X0'da, ikili işleçte sağ taraf yığına) → bağlama (çağrı ve adres düzeltmeleri). Assembler yok, komutlar bayt bayt.
 Yalnızca kod üretimi işlemciye bağlı: `cc.c` ne yapılacağını söyler (it, yükle, karşılaştır, atla), arka uç nasıl
@@ -196,6 +208,7 @@ kernel/  main.c     açılış sırası          pmm.c      bitmap sayfa ayırı
 kernel/lib/   string.c, utf8.c, kprintf.c (libc yerine)
 user/         ulib.h/.c (sistem çağrıları, _start, print, mem*/str*), user.ld, programlar (*.c), cc.c (derleyici),
               cc-x86_64.c / cc-aarch64.c (derleyicinin arka uçları, cc.c içine #include edilir)
+user/doom/    DOOM (doomgeneric, GPL, bizim değil) + port/ (bizim: libc.c, include/, doomgeneric_os.c); doom1.wad indirilir
 fs/system/    sistem bölümüne konan dosyalar (libc.c, readme.txt)   fs/user/  kullanıcı diskinin ilk içeriği
 tests/        cc_test.c (derleyici testi), run_cc_test.sh, host/ (derleyiciyi Linux'ta çalıştıran yardımcılar)
 Os_docs/      planlama belgeleri ve referans uygulama (salt okunur kaynak)
@@ -231,10 +244,17 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   tuşlar bilerek atılır (8042 tamponu boşaltılır). Üç kaynak: PS/2 (x86), USB (xHCI, ortak kod; tuş konumları PS/2
   "set 1" numarasına çevrilir, düzen `keymap.c`'de ortak), seri port (Pi: terminal UTF-8 gönderir, düzen terminalde).
   Bir tuş görevi değiştirebilir (Ctrl+C programı durdurur): bu yüzden EOI / sonraki USB rapor isteği tuştan **önce**.
+  Oyunlar için ikinci yol: sürücüler her basma/bırakmayı `kernel_key_event` ile bildirir; ön plandaki program
+  `key_event` çağrısını bir kez kullanınca tuşlar satır tamponu yerine olay kuyruğuna gider (Ctrl+C yine durdurur).
+  Ok tuşları "set 1"de 0xE0 + tuş takımı 8/4/6/2 kodlarıdır, bu numaralarla gelir.
+- **Ekran ve programlar:** `draw` programın resmini büyütüp ortaya çizer. Program biterken son resmi hâlâ ekrandaysa
+  (sonra yazı yazmadıysa) çekirdek konsolu temizler; yazdıysa o yazı (ör. DOOM'un hata mesajı) kalır.
 - **Disk:** birincil IDE kanalı, ana + yardımcı disk, PIO; dosya sistemi adımları arasında FLUSH CACHE bariyeri.
   `pc` makinesinde çalışır; `q35` AHCI kullandığı için orada iki bölüm de bağlanamaz, sistemin geri kalanı çalışır.
 - **Kullanıcı programları:** `.bss` dosyaya girmez; başlıktaki `memory_size` kadar sıfırlanmış sayfa eşlenir.
-  gcc ile derlenen programlarda heap yok (sabit diziler); `cc` ile derlenenlerde libc'nin 256 KiB'lık `malloc`'u var.
+  gcc ile derlenen programlarda heap yok (sabit diziler); `cc` ile derlenenlerde libc'nin 256 KiB'lık `malloc`'u var;
+  DOOM'un kendi kütüphanesinde 16 MiB'lık `.bss` alanında ilk-uyan `malloc` var. Programlarda float yok
+  (`-mgeneral-regs-only`): DOOM'un 4 dosyasındaki float kullanımı `OS port:` yorumuyla değiştirildi.
 - Fontlar derlemede `/usr/share/consolefonts`'tan açılıp `.incbin` ile gömülür.
 - Test: QEMU başsız, seri port logu + `screendump`; GDB + QEMU gdbstub (`hbreak` kullan).
 - **Pi farkları:** istisnalar VBAR_EL1 tablosundan, sistem çağrısı `svc` (ESR EC 0x15), kesmeler GIC-400 üzerinden
@@ -245,9 +265,10 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   gerçek tuşlar gönderir; QEMU'yu iki kez başlatır: 1 klavye · 2 font + kaydırma · 3 programlar, arka plan, bellek
   koruması · 4 `read`, Ctrl+C, `minish` (spawn/wait) · 5 dosya komutları, **editörle C yazıp OS içinde derleme ve
   çalıştırma** · 6 ana makinede `fsck.fat` + `mtype`, yeniden açılışta derlenmiş programın kalıcılığı · 7 çekirdek
-  istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off -device qemu-xhci -device usb-kbd`).
+  istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off -device qemu-xhci -device usb-kbd`);
+  6c DOOM (USB klavyeyle menüden çıkış). 3. adımda `colors` (draw) ve `bigprog` (32 MiB sınırı, `file_read_at`).
   aarch64 (`raspi4b`): tuşlar seri porttan; 1 klavye · 2 font · 3 programlar · 4 read/Ctrl+C/minish · 5 dosyalar, editör,
-  `cc` ve OS içinde `cc_test.c` · 6 fsck + yeniden açılış · 7 istisna · 8 zincirleme yükleyiciyle açılış.
+  `cc` ve OS içinde `cc_test.c` · 6 fsck + yeniden açılış · 6c DOOM (demo, Ctrl+C) · 7 istisna · 8 zincirleme yükleyici.
   `build/<arch>/screen*.png`'yi **açıp bak**. `run.sh`'deki `type_text` metni Türkçe Q'ya göre fiziksel
   tuşlara çevirir (ör. `semicolon` = ş, `i` = ı, `apostrophe` = i, `alt_r-7` = {, `shift-backslash` = ;).
 

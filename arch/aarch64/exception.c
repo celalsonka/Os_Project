@@ -77,9 +77,9 @@ void exception_dispatch(struct regs *r, enum kind kind)
         irq_handle();
         break;
     case USER_SYNC:
-        /* System call: number in x8, arguments in x0-x2, result in x0 (as on Linux) */
+        /* System call: number in x8, arguments in x0-x3, result in x0 (as on Linux) */
         if (((read_sysreg(esr_el1) >> ESR_EC_SHIFT) & ESR_EC_MASK) == EC_SVC64)
-            r->x[0] = kernel_syscall(r->x[8], r->x[0], r->x[1], r->x[2]);
+            r->x[0] = kernel_syscall(r->x[8], r->x[0], r->x[1], r->x[2], r->x[3]);
         else
             handle_fault(r, true);
         break;

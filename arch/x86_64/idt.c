@@ -96,6 +96,6 @@ void interrupt_dispatch(struct regs *r)
         handle_exception(r);
     else if (r->vector <= VECTOR_IRQ_LAST)
         irq_handle((int)(r->vector - VECTOR_IRQ_FIRST));
-    else if (r->vector == VECTOR_SYSCALL)   /* Number in RAX, arguments in RDI/RSI/RDX, result in RAX */
-        r->rax = kernel_syscall(r->rax, r->rdi, r->rsi, r->rdx);
+    else if (r->vector == VECTOR_SYSCALL)   /* Number in RAX, arguments in RDI/RSI/RDX/R10 (as on Linux), result in RAX */
+        r->rax = kernel_syscall(r->rax, r->rdi, r->rsi, r->rdx, r->r10);
 }
