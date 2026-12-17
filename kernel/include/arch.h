@@ -41,6 +41,9 @@ enum map_flags {
     MAP_USER        = 1 << 2,           /* Accessible to user programs */
     MAP_FRAMEBUFFER = 1 << 3,           /* Write-combining (video memory) */
     MAP_DEVICE      = 1 << 4,           /* Device registers: not cached, accesses in order */
+    /* RAM a device reads and writes by itself (DMA). Not cached where devices do not see the
+     * CPU's caches (the Pi's PCIe); on the PC they do, so there it is ordinary RAM. */
+    MAP_DMA         = 1 << 5,
 };
 void arch_paging_init(const struct boot_info *bi);
 bool arch_map(uint64_t space, uint64_t virt, uint64_t phys, int flags);
@@ -65,10 +68,12 @@ bool arch_disk_read(int disk, uint64_t lba, void *buf);
 bool arch_disk_write(int disk, uint64_t lba, const void *buf);
 bool arch_disk_flush(int disk);         /* Write barrier: earlier writes are now durable */
 
-/* ---- PCI configuration space: 256 bytes of set-up registers per device function, found by
- * bus / slot / function number. A missing device reads as 0xFFFFFFFF. ---- */
-uint32_t arch_pci_read(uint32_t bus, uint32_t slot, uint32_t func, uint32_t offset);
-void arch_pci_write(uint32_t bus, uint32_t slot, uint32_t func, uint32_t offset, uint32_t value);
+/* ---- USB: the xHCI controller sits on the PCI bus. Finding it and switching it on is the
+ * architecture's job (the PC's firmware set PCI up already, the Pi's did not). ---- */
+uint64_t arch_xhci_base(void);          /* Physical address of its registers; 0 = none */
+/* Our writes to DMA memory reach RAM before the next device register write, and our reads of
+ * DMA memory are not done before the reads that came first in the program. */
+void arch_dma_barrier(void);
 
 /* ---- Defined by the portable kernel, called by the architecture code ---- */
 _Noreturn void kernel_main(struct boot_info *bi);    /* After the architecture's start-up code */

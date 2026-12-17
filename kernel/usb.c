@@ -9,19 +9,22 @@
  * consumer knows a TRB is new when the bit matches. At the end of a ring a "link" TRB jumps
  * back to the start and the value flips, so old TRBs no longer match.
  *
- * Steps: find the controller on PCI -> reset it -> give it its rings and tables -> for each
- * port with a device: reset the port, "Enable Slot" (the controller's record of the device),
- * "Address Device" (gives the device its address) -> read the configuration descriptor to
- * find a boot keyboard and its interrupt endpoint -> choose the configuration, ask for the
- * simple "boot protocol" report -> "Configure Endpoint" -> queue a report request.
+ * Steps: find the controller (arch_xhci_base: on PCI) -> reset it -> give it its rings and
+ * tables -> for each port with a device: reset the port, "Enable Slot" (the controller's
+ * record of the device), "Address Device" (gives the device its address) -> read the
+ * configuration descriptor to find a boot keyboard and its interrupt endpoint -> choose the
+ * configuration, ask for the simple "boot protocol" report -> "Configure Endpoint" -> queue a
+ * report request. A hub on a port is set up too and its own ports searched the same way: the
+ * Pi 4's USB sockets are all behind a hub chip on the board (USB 2.0 chapter 11).
  * Boot keyboard report, 8 bytes: modifier bits, 0, then up to 6 keys held down (HID usage
  * codes). A key is new when it was not in the previous report; it is converted to a key
  * number and goes through the same Turkish Q layout as the PS/2 keyboard (keymap.c).
  *
  * Simplifications: only the first keyboard is used; no interrupts, the event ring is polled
- * on every timer tick (100 Hz: at most 10 ms delay); no key repeat; no hubs, the keyboard must
- * be on a port of the computer itself. Memory from the PMM is identity mapped, so its
- * virtual address is also the physical address the controller needs.
+ * on every timer tick (100 Hz: at most 10 ms delay); no key repeat; only one hub level (a hub
+ * behind a hub is not searched). Memory from the PMM is identity mapped, so its virtual
+ * address is also the physical address the controller needs; the controller reads and writes
+ * it directly (DMA), so it is mapped MAP_DMA and arch_dma_barrier orders our accesses.
  * Sources: xHCI specification rev. 1.2 (chapters 4 and 5, 6.2 contexts, 6.4 TRBs); USB 2.0
  * specification chapter 9 (requests, descriptors); USB HID 1.11 (appendix B boot keyboard,
  * SET_PROTOCOL) and HID Usage Tables (chapter 10, keyboard usages); OSDev "PCI", "xHCI".
@@ -33,26 +36,8 @@
 #include "kprintf.h"
 #include "pmm.h"
 #include "string.h"
+#include "task.h"
 #include "usb.h"
-
-/* ---- PCI ---- */
-#define PCI_BUSES           256
-#define PCI_SLOTS           32
-#define PCI_FUNCS           8
-#define PCI_ID              0x00        /* Vendor id (low 16 bits); 0xFFFF = no device */
-#define PCI_COMMAND         0x04
-#define PCI_CLASS           0x08        /* class << 24 | subclass << 16 | interface << 8 */
-#define PCI_HEADER          0x0C        /* Header type in bits 16-23 */
-#define PCI_BAR0            0x10
-#define PCI_BAR1            0x14
-#define PCI_NO_VENDOR       0xFFFF
-#define PCI_MULTIFUNCTION   (1u << 23)  /* Header type bit 7: functions 1-7 may exist */
-#define PCI_CLASS_XHCI      0x0C0330    /* Serial bus / USB / xHCI */
-#define PCI_MEMORY_ENABLE   (1u << 1)   /* Command: decode the device's memory window */
-#define PCI_BUS_MASTER      (1u << 2)   /* Command: the device may access RAM (DMA) */
-#define PCI_BAR_64BIT       0x4         /* BAR bits 1-2 = 2: a 64-bit address, upper half in BAR1 */
-#define PCI_BAR_TYPE_MASK   0x6
-#define PCI_BAR_ADDR_MASK   0xFFFFFFF0u
 
 /* ---- xHCI registers: capability registers at the start of BAR0 ---- */
 #define CAP_LENGTH          0x00        /* 8-bit: where the operational registers start */
@@ -110,6 +95,7 @@
 #define TRB_ENABLE_SLOT     9
 #define TRB_ADDRESS_DEVICE  11
 #define TRB_CONFIGURE_EP    12
+#define TRB_EVALUATE_CONTEXT 13
 #define TRB_TRANSFER_EVENT  32
 #define TRB_COMMAND_DONE    33
 #define CODE_SUCCESS        1           /* Completion codes (event status bits 24-31) */
@@ -120,6 +106,10 @@
 #define SLOT_SPEED_SHIFT    20
 #define SLOT_ENTRIES_SHIFT  27          /* Number of the last valid endpoint context */
 #define SLOT_PORT_SHIFT     16
+#define SLOT_HUB            (1u << 26)  /* Dword 0: the device is a hub */
+#define SLOT_HUB_PORTS_SHIFT 24         /* Dword 1: its number of ports */
+#define SLOT_TT_PORT_SHIFT  8           /* Dword 2: TT hub slot (bits 0-7), TT port (8-15), */
+#define SLOT_TT_TIME_SHIFT  16          /* the hub's TT think time (16-17) */
 #define EP_ERRORS           (3u << 1)   /* Retry a failing transfer 3 times */
 #define EP_TYPE_SHIFT       3
 #define EP_TYPE_CONTROL     4
@@ -138,16 +128,25 @@
 #define INTERVAL_FRAMES_SHIFT 3         /* 1 ms frame = 8 x 125 us, the xHCI interval unit */
 
 /* ---- USB requests and descriptors ---- */
+#define REQ_GET_STATUS      0
+#define REQ_CLEAR_FEATURE   1
+#define REQ_SET_FEATURE     3
 #define REQ_GET_DESCRIPTOR  6
 #define REQ_SET_CONFIG      9
 #define REQ_SET_PROTOCOL    0x0B
 #define TYPE_IN_STANDARD    0x80        /* bmRequestType: device to host, standard, device */
 #define TYPE_OUT_STANDARD   0x00
 #define TYPE_OUT_INTERFACE  0x21        /* host to device, class request, interface */
+#define TYPE_IN_HUB         0xA0        /* device to host, class request, device (the hub) */
+#define TYPE_IN_PORT        0xA3        /* device to host, class request, "other" (a hub port) */
+#define TYPE_OUT_PORT       0x23
+#define DESC_DEVICE         1
 #define DESC_CONFIG         2
 #define DESC_INTERFACE      4
 #define DESC_ENDPOINT       5
 #define CONFIG_HEADER_SIZE  9
+#define DEVICE_HEADER_SIZE  8           /* Device descriptor up to bMaxPacketSize0 (byte 7) */
+#define DEVICE_MAX_PACKET   7
 #define HID_CLASS           3
 #define HID_BOOT_SUBCLASS   1
 #define HID_KEYBOARD        1
@@ -156,6 +155,31 @@
 #define EP_NUMBER_MASK      0x0F
 #define EP_ATTR_INTERRUPT   3
 #define EP_ATTR_MASK        3
+
+/* ---- Hubs (USB 2.0 chapter 11.24) ---- */
+#define HUB_CLASS           9
+#define DESC_HUB            0x29
+#define HUB_DESC_SIZE       9           /* Ports in byte 2, characteristics 3-4, power time 5 */
+#define HUB_TT_TIME_SHIFT   5           /* wHubCharacteristics bits 5-6: TT think time */
+#define HUB_TT_TIME_MASK    3
+#define HUB_POWER_UNIT_MS   2           /* bPwrOn2PwrGood counts 2 ms units */
+#define FEATURE_PORT_RESET  4
+#define FEATURE_PORT_POWER  8
+#define FEATURE_C_PORT_RESET 20
+#define HUB_STATUS_SIZE     4           /* Port status (bits 0-15) + its change bits (16-31) */
+#define HUB_PORT_CONNECTED  (1u << 0)
+#define HUB_PORT_LOW_SPEED  (1u << 9)
+#define HUB_PORT_HIGH_SPEED (1u << 10)
+#define HUB_PORT_RESET_DONE (1u << 20)  /* C_PORT_RESET */
+#define MAX_HUB_PORTS       15          /* A route string level holds a 4-bit port number */
+
+/* ---- Waits (USB 2.0 7.1.7.3, 7.1.7.5) ---- */
+#define CONNECT_MS          200         /* After power-on, until a device shows up as connected */
+#define DEBOUNCE_MS         100         /* A new connection settles (TATTDB) */
+#define RESET_RECOVERY_MS   20          /* After a port reset: TRSTRCY = 10 ms, + 1 timer tick, as */
+                                        /* task_sleep may wake up to one tick early */
+#define RESET_POLL_MS       10
+#define RESET_POLLS         50
 
 /* ---- Boot keyboard report ---- */
 #define REPORT_SIZE         8
@@ -180,6 +204,17 @@ struct ring {
     uint32_t cycle;
 };
 
+/* A USB device as the controller knows it. route: the hub port it is on, 0 = directly on a
+ * root port (the "route string" has a 4-bit port number per hub level; we follow one level).
+ * A low or full speed device behind a high speed hub talks through the hub's "transaction
+ * translator" (TT), which turns the hub's fast transfers into slow ones: tt_slot is then the
+ * hub's slot, 0 otherwise. */
+struct device {
+    uint32_t slot, speed, root_port, route, tt_slot;
+    struct ring ep0;                            /* Its control endpoint's transfer ring */
+    void *input;                                /* Its input context (see device_address) */
+};
+
 /* HID usage (keyboard page) -> key number of keymap.c. 0 = not used. */
 static const uint8_t usage_to_key[] = {
     [0x04] = 0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, /* a-l */
@@ -194,7 +229,7 @@ static const uint8_t usage_to_key[] = {
 static uint64_t base, op, runtime, doorbells;   /* Register blocks (identity mapped) */
 static uint32_t context_size;                   /* 32 or 64 bytes */
 static uint64_t *dcbaa;                         /* Device context base address array */
-static struct ring command_ring, ep0_ring, key_ring;
+static struct ring command_ring, key_ring;
 static volatile struct trb *events;             /* The event ring (one page) */
 static uint32_t event_index, event_cycle;
 static uint8_t *dma;                            /* A page for descriptors and reports */
@@ -213,12 +248,13 @@ static void wr64(uint64_t value, uint64_t addr)
     wr((uint32_t)(value >> 32), addr + 4);
 }
 
-/* Our writes to rings and contexts must reach memory before the controller is told. */
-static void barrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
-
+/* A zeroed page the controller can use; 0 if memory is full. */
 static void *new_page(void)
 {
-    return (void *)pmm_alloc();                 /* Zeroed; 0 if memory is full */
+    uint64_t page = pmm_alloc();
+    if (page && !arch_map(0, page, page, MAP_WRITE | MAP_DMA))
+        return 0;
+    return (void *)page;
 }
 
 static bool wait_until(uint64_t addr, uint32_t mask, uint32_t value)
@@ -248,7 +284,7 @@ static void ring_push(struct ring *r, uint64_t param, uint32_t status, uint32_t 
     volatile struct trb *t = &r->trbs[r->index];
     t->param = param;
     t->status = status;
-    barrier();
+    arch_dma_barrier();
     t->control = control | r->cycle;
     if (++r->index == RING_TRBS - 1) {          /* Hand over the link TRB, flip the cycle */
         r->trbs[r->index].control = TRB_TYPE(TRB_LINK) | TRB_TOGGLE_CYCLE | r->cycle;
@@ -263,6 +299,7 @@ static bool next_event(struct trb *e)
     volatile struct trb *t = &events[event_index];
     if ((t->control & TRB_CYCLE) != event_cycle)
         return false;
+    arch_dma_barrier();                         /* The rest of the TRB only after its cycle bit */
     e->param = t->param;
     e->status = t->status;
     e->control = t->control;
@@ -289,7 +326,7 @@ static uint32_t completion_code(const struct trb *e) { return e->status >> 24; }
 static uint32_t command(uint64_t param, uint32_t control)
 {
     ring_push(&command_ring, param, 0, control);
-    barrier();
+    arch_dma_barrier();
     wr(0, doorbells);                           /* Doorbell 0: the command ring */
     struct trb e;
     if (!wait_event(TRB_COMMAND_DONE, &e) || completion_code(&e) != CODE_SUCCESS)
@@ -299,19 +336,19 @@ static uint32_t command(uint64_t param, uint32_t control)
 
 /* A control transfer on endpoint 0 (USB 2.0 9.3): setup packet, optional IN data into dma,
  * status. */
-static bool control(uint32_t slot, uint8_t type, uint8_t request, uint16_t value,
+static bool control(struct device *d, uint8_t type, uint8_t request, uint16_t value,
                     uint16_t index, uint16_t length)
 {
     uint64_t setup = type | (uint64_t)request << 8 | (uint64_t)value << 16 |
                      (uint64_t)index << 32 | (uint64_t)length << 48;
-    ring_push(&ep0_ring, setup, 8, TRB_TYPE(TRB_SETUP) | TRB_IMMEDIATE |
-                                   (length ? TRB_TRANSFER_IN : 0));
+    ring_push(&d->ep0, setup, 8, TRB_TYPE(TRB_SETUP) | TRB_IMMEDIATE |
+                                 (length ? TRB_TRANSFER_IN : 0));
     if (length)
-        ring_push(&ep0_ring, (uint64_t)dma, length, TRB_TYPE(TRB_DATA) | TRB_IN);
+        ring_push(&d->ep0, (uint64_t)dma, length, TRB_TYPE(TRB_DATA) | TRB_IN);
     /* The status stage goes the other way than the data (IN when there is no data). */
-    ring_push(&ep0_ring, 0, 0, TRB_TYPE(TRB_STATUS) | TRB_IOC | (length ? 0 : TRB_IN));
-    barrier();
-    wr(EP0_ID, doorbells + 4 * slot);
+    ring_push(&d->ep0, 0, 0, TRB_TYPE(TRB_STATUS) | TRB_IOC | (length ? 0 : TRB_IN));
+    arch_dma_barrier();
+    wr(EP0_ID, doorbells + 4 * d->slot);
     struct trb e;
     return wait_event(TRB_TRANSFER_EVENT, &e) &&
            (completion_code(&e) == CODE_SUCCESS || completion_code(&e) == CODE_SHORT_PACKET);
@@ -323,41 +360,25 @@ static uint32_t *context(void *input, uint32_t i)
     return (uint32_t *)((uint8_t *)input + i * context_size);
 }
 
+/* The slot context: where the device is and how fast; entries = its last endpoint id. */
+static uint32_t *set_slot_context(const struct device *d, uint32_t entries)
+{
+    uint32_t *slot = context(d->input, 1);
+    slot[0] = d->route | d->speed << SLOT_SPEED_SHIFT | entries << SLOT_ENTRIES_SHIFT;
+    slot[1] = d->root_port << SLOT_PORT_SHIFT;
+    slot[2] = d->tt_slot ? d->tt_slot | d->route << SLOT_TT_PORT_SHIFT : 0;
+    return slot;
+}
+
 /* Asks the keyboard for one report (8 bytes into "report"). */
 static void request_report(void)
 {
     ring_push(&key_ring, (uint64_t)report, REPORT_SIZE, TRB_TYPE(TRB_NORMAL) | TRB_IOC);
-    barrier();
+    arch_dma_barrier();
     wr(key_endpoint, doorbells + 4 * key_slot);
 }
 
 /* ---- Controller ---- */
-
-static uint64_t find_controller(void)
-{
-    for (uint32_t bus = 0; bus < PCI_BUSES; bus++)
-        for (uint32_t slot = 0; slot < PCI_SLOTS; slot++)
-            for (uint32_t func = 0; func < PCI_FUNCS; func++) {
-                if ((arch_pci_read(bus, slot, func, PCI_ID) & 0xFFFF) == PCI_NO_VENDOR) {
-                    if (func == 0)
-                        break;
-                    continue;
-                }
-                if (arch_pci_read(bus, slot, func, PCI_CLASS) >> 8 == PCI_CLASS_XHCI) {
-                    uint32_t bar = arch_pci_read(bus, slot, func, PCI_BAR0);
-                    uint64_t addr = bar & PCI_BAR_ADDR_MASK;
-                    if ((bar & PCI_BAR_TYPE_MASK) == PCI_BAR_64BIT)
-                        addr |= (uint64_t)arch_pci_read(bus, slot, func, PCI_BAR1) << 32;
-                    uint32_t cmd = arch_pci_read(bus, slot, func, PCI_COMMAND);
-                    arch_pci_write(bus, slot, func, PCI_COMMAND,
-                                   cmd | PCI_MEMORY_ENABLE | PCI_BUS_MASTER);
-                    return addr;
-                }
-                if (func == 0 && !(arch_pci_read(bus, slot, 0, PCI_HEADER) & PCI_MULTIFUNCTION))
-                    break;
-            }
-    return 0;
-}
 
 static bool map_registers(uint64_t from, uint64_t to)
 {
@@ -461,6 +482,7 @@ static uint32_t port_enable(uint32_t port)
         wr(PORT_POWER | PORT_CHANGE_BITS, portsc);
         if (!(rd(portsc) & PORT_ENABLED))
             return 0;
+        task_sleep(RESET_RECOVERY_MS);
     }
     return (rd(portsc) >> PORT_SPEED_SHIFT) & PORT_SPEED_MASK;
 }
@@ -483,76 +505,177 @@ static const uint8_t *find_keyboard(uint32_t length, uint32_t *iface)
     return NULL;
 }
 
-static bool device_init(uint32_t port, uint32_t speed)
+/* Gives the device a slot and an address; its control endpoint (ep0) is then ready. */
+static bool device_address(struct device *d)
 {
-    uint32_t slot = command(0, TRB_TYPE(TRB_ENABLE_SLOT));
-    void *input = new_page(), *output = new_page();
-    if (!slot || !input || !output || !ring_init(&ep0_ring))
+    d->slot = command(0, TRB_TYPE(TRB_ENABLE_SLOT));
+    void *output = new_page();
+    d->input = new_page();
+    if (!d->slot || !output || !d->input || !ring_init(&d->ep0))
         return false;
-    dcbaa[slot] = (uint64_t)output;
+    dcbaa[d->slot] = (uint64_t)output;
 
     /* Address Device: the slot context (speed, port) and endpoint 0 */
-    uint32_t max_packet = speed == SPEED_HIGH ? MAX_PACKET_HIGH :
-                          speed == SPEED_FULL || speed == SPEED_LOW ? MAX_PACKET_LOW_FULL :
+    uint32_t max_packet = d->speed == SPEED_HIGH ? MAX_PACKET_HIGH :
+                          d->speed == SPEED_FULL || d->speed == SPEED_LOW ? MAX_PACKET_LOW_FULL :
                           MAX_PACKET_SUPER;
-    context(input, 0)[1] = 1u << 0 | 1u << EP0_ID;           /* "Add" flags: slot + ep 0 */
-    context(input, 1)[0] = speed << SLOT_SPEED_SHIFT | (uint32_t)EP0_ID << SLOT_ENTRIES_SHIFT;
-    context(input, 1)[1] = (port + 1) << SLOT_PORT_SHIFT;    /* Ports count from 1 here */
-    uint32_t *ep0 = context(input, 1 + EP0_ID);
+    context(d->input, 0)[1] = 1u << 0 | 1u << EP0_ID;        /* "Add" flags: slot + ep 0 */
+    set_slot_context(d, EP0_ID);
+    uint32_t *ep0 = context(d->input, 1 + EP0_ID);
     ep0[1] = EP_ERRORS | EP_TYPE_CONTROL << EP_TYPE_SHIFT | max_packet << EP_MAX_PACKET_SHIFT;
-    *(uint64_t *)&ep0[2] = (uint64_t)ep0_ring.trbs | EP_DEQUEUE_CYCLE;
+    *(uint64_t *)&ep0[2] = (uint64_t)d->ep0.trbs | EP_DEQUEUE_CYCLE;
     ep0[4] = 8;                                 /* Average TRB length (a setup packet) */
-    barrier();
-    if (!command((uint64_t)input, TRB_TYPE(TRB_ADDRESS_DEVICE) | TRB_SLOT(slot)))
+    arch_dma_barrier();
+    if (!command((uint64_t)d->input, TRB_TYPE(TRB_ADDRESS_DEVICE) | TRB_SLOT(d->slot)))
         return false;
 
-    /* The configuration descriptor: its first 9 bytes give the total length */
-    if (!control(slot, TYPE_IN_STANDARD, REQ_GET_DESCRIPTOR, DESC_CONFIG << 8, 0,
-                 CONFIG_HEADER_SIZE))
+    /* A full speed device's control packets may be 8, 16, 32 or 64 bytes: the first 8 bytes
+     * of its device descriptor say which; if not 8, "Evaluate Context" tells the controller. */
+    if (d->speed != SPEED_FULL)
+        return true;
+    if (!control(d, TYPE_IN_STANDARD, REQ_GET_DESCRIPTOR, DESC_DEVICE << 8, 0, DEVICE_HEADER_SIZE))
         return false;
-    uint32_t total = dma[2] | dma[3] << 8, config = dma[5], iface = 0;
-    if (total > PAGE_SIZE - REPORT_SIZE)
-        return false;
-    if (!control(slot, TYPE_IN_STANDARD, REQ_GET_DESCRIPTOR, DESC_CONFIG << 8, 0, total))
-        return false;
+    if (dma[DEVICE_MAX_PACKET] == MAX_PACKET_LOW_FULL)
+        return true;
+    context(d->input, 0)[1] = 1u << EP0_ID;
+    ep0[1] = EP_ERRORS | EP_TYPE_CONTROL << EP_TYPE_SHIFT |
+             (uint32_t)dma[DEVICE_MAX_PACKET] << EP_MAX_PACKET_SHIFT;
+    arch_dma_barrier();
+    return command((uint64_t)d->input, TRB_TYPE(TRB_EVALUATE_CONTEXT) | TRB_SLOT(d->slot)) != 0;
+}
+
+/* The keyboard's configuration descriptor is in dma: choose the boot protocol and give its
+ * interrupt IN endpoint a ring of its own (Configure Endpoint). */
+static bool keyboard_init(struct device *d, uint32_t config, uint32_t total)
+{
+    uint32_t iface = 0;
     const uint8_t *ep = find_keyboard(total, &iface);
     if (!ep)
         return false;
     uint32_t number = ep[2] & EP_NUMBER_MASK, ep_packet = ep[4] | ep[5] << 8, frames = ep[6];
-    if (!control(slot, TYPE_OUT_STANDARD, REQ_SET_CONFIG, config, 0, 0) ||
-        !control(slot, TYPE_OUT_INTERFACE, REQ_SET_PROTOCOL, HID_BOOT_PROTOCOL, iface, 0))
+    if (!control(d, TYPE_OUT_STANDARD, REQ_SET_CONFIG, config, 0, 0) ||
+        !control(d, TYPE_OUT_INTERFACE, REQ_SET_PROTOCOL, HID_BOOT_PROTOCOL, iface, 0))
         return false;
 
-    /* Configure Endpoint: the interrupt IN endpoint gets its own ring. Its polling interval
-     * is 2^n x 125 us: from milliseconds (low/full speed) or already 2^(n-1) (high speed+). */
+    /* The polling interval is 2^n x 125 us: from milliseconds (low/full speed) or already
+     * 2^(n-1) (high speed+). */
     if (!ring_init(&key_ring))
         return false;
     uint32_t id = 2 * number + 1, interval = INTERVAL_FRAMES_SHIFT;
-    if (speed == SPEED_FULL || speed == SPEED_LOW)
+    if (d->speed == SPEED_FULL || d->speed == SPEED_LOW)
         for (uint32_t f = frames; f > 1; f >>= 1)
             interval++;
     else
         interval = frames - 1;
-    memset(input, 0, PAGE_SIZE);
-    context(input, 0)[1] = 1u << 0 | 1u << id;
-    context(input, 1)[0] = speed << SLOT_SPEED_SHIFT | id << SLOT_ENTRIES_SHIFT;
-    context(input, 1)[1] = (port + 1) << SLOT_PORT_SHIFT;
-    uint32_t *epc = context(input, 1 + id);
+    memset(d->input, 0, PAGE_SIZE);
+    context(d->input, 0)[1] = 1u << 0 | 1u << id;
+    set_slot_context(d, id);
+    uint32_t *epc = context(d->input, 1 + id);
     epc[0] = interval << EP_INTERVAL_SHIFT;
     epc[1] = EP_ERRORS | EP_TYPE_INTERRUPT_IN << EP_TYPE_SHIFT | ep_packet << EP_MAX_PACKET_SHIFT;
     *(uint64_t *)&epc[2] = (uint64_t)key_ring.trbs | EP_DEQUEUE_CYCLE;
     epc[4] = REPORT_SIZE;
-    barrier();
-    if (!command((uint64_t)input, TRB_TYPE(TRB_CONFIGURE_EP) | TRB_SLOT(slot)))
+    arch_dma_barrier();
+    if (!command((uint64_t)d->input, TRB_TYPE(TRB_CONFIGURE_EP) | TRB_SLOT(d->slot)))
         return false;
-    key_slot = slot;
+    kprintf("USB: keyboard on port %u", d->root_port);
+    if (d->route)
+        kprintf(".%u", d->route);
+    kprintf("\n");
     key_endpoint = id;
+    key_slot = d->slot;                         /* From now on usb_poll takes its reports */
     return true;
+}
+
+/* Port status and change bits of a hub port (0 if the hub does not answer). */
+static uint32_t hub_port_status(struct device *hub, uint32_t port)
+{
+    if (!control(hub, TYPE_IN_PORT, REQ_GET_STATUS, 0, port, HUB_STATUS_SIZE))
+        return 0;
+    return dma[0] | dma[1] << 8 | dma[2] << 16 | (uint32_t)dma[3] << 24;
+}
+
+/* Resets a hub port with a device on it; returns the device's speed, 0 = none. */
+static uint32_t hub_port_enable(struct device *hub, uint32_t port)
+{
+    if (!(hub_port_status(hub, port) & HUB_PORT_CONNECTED) ||
+        !control(hub, TYPE_OUT_PORT, REQ_SET_FEATURE, FEATURE_PORT_RESET, port, 0))
+        return 0;
+    uint32_t status = 0;
+    for (int i = 0; i < RESET_POLLS && !(status & HUB_PORT_RESET_DONE); i++) {
+        task_sleep(RESET_POLL_MS);
+        status = hub_port_status(hub, port);
+    }
+    if (!(status & HUB_PORT_RESET_DONE) ||
+        !control(hub, TYPE_OUT_PORT, REQ_CLEAR_FEATURE, FEATURE_C_PORT_RESET, port, 0))
+        return 0;
+    task_sleep(RESET_RECOVERY_MS);
+    return status & HUB_PORT_LOW_SPEED ? SPEED_LOW :
+           status & HUB_PORT_HIGH_SPEED ? SPEED_HIGH : SPEED_FULL;
+}
+
+static bool device_init(struct device *d);
+
+/* A hub: tell the controller it is one (it needs that to use the hub's transaction
+ * translator), switch its ports on, and look for a keyboard on each. */
+static bool hub_init(struct device *hub, uint32_t config)
+{
+    if (!control(hub, TYPE_OUT_STANDARD, REQ_SET_CONFIG, config, 0, 0) ||
+        !control(hub, TYPE_IN_HUB, REQ_GET_DESCRIPTOR, DESC_HUB << 8, 0, HUB_DESC_SIZE))
+        return false;
+    uint32_t ports = dma[2], think_time = (dma[3] >> HUB_TT_TIME_SHIFT) & HUB_TT_TIME_MASK;
+    uint32_t power_ms = dma[5] * HUB_POWER_UNIT_MS;
+    if (ports > MAX_HUB_PORTS)
+        ports = MAX_HUB_PORTS;
+
+    memset(hub->input, 0, PAGE_SIZE);
+    context(hub->input, 0)[1] = 1u << 0;        /* Only the slot context changes */
+    uint32_t *slot = set_slot_context(hub, EP0_ID);
+    slot[0] |= SLOT_HUB;
+    slot[1] |= ports << SLOT_HUB_PORTS_SHIFT;
+    slot[2] |= think_time << SLOT_TT_TIME_SHIFT;
+    arch_dma_barrier();
+    if (!command((uint64_t)hub->input, TRB_TYPE(TRB_CONFIGURE_EP) | TRB_SLOT(hub->slot)))
+        return false;
+
+    for (uint32_t port = 1; port <= ports; port++)
+        control(hub, TYPE_OUT_PORT, REQ_SET_FEATURE, FEATURE_PORT_POWER, port, 0);
+    task_sleep(power_ms + DEBOUNCE_MS);
+    for (uint32_t port = 1; port <= ports; port++) {
+        uint32_t speed = hub_port_enable(hub, port);
+        struct device child = {
+            .speed = speed, .root_port = hub->root_port, .route = port,
+            .tt_slot = hub->speed == SPEED_HIGH && speed != SPEED_HIGH ? hub->slot : 0,
+        };
+        if (speed && device_init(&child))
+            return true;
+    }
+    return false;
+}
+
+/* Sets up the device on a port; true if it is a keyboard, or a hub with one behind it. */
+static bool device_init(struct device *d)
+{
+    if (!device_address(d))
+        return false;
+    /* The configuration descriptor: its first 9 bytes give the total length */
+    if (!control(d, TYPE_IN_STANDARD, REQ_GET_DESCRIPTOR, DESC_CONFIG << 8, 0,
+                 CONFIG_HEADER_SIZE))
+        return false;
+    uint32_t total = dma[2] | dma[3] << 8, config = dma[5];
+    if (total > PAGE_SIZE - REPORT_SIZE ||
+        !control(d, TYPE_IN_STANDARD, REQ_GET_DESCRIPTOR, DESC_CONFIG << 8, 0, total))
+        return false;
+    /* A hub has a single interface, of the hub class, right after the 9-byte header */
+    const uint8_t *iface = dma + CONFIG_HEADER_SIZE;
+    if (iface[1] == DESC_INTERFACE && iface[5] == HUB_CLASS)
+        return d->route == 0 && hub_init(d, config);
+    return keyboard_init(d, config, total);
 }
 
 void usb_init(void)
 {
-    base = find_controller();
+    base = arch_xhci_base();
     if (!base) {
         kprintf("USB: no xHCI controller\n");
         return;
@@ -562,10 +685,10 @@ void usb_init(void)
         kprintf("USB: the xHCI controller at 0x%lx does not start\n", base);
         return;
     }
+    task_sleep(CONNECT_MS);                     /* Devices need a moment to show up */
     for (uint32_t port = 0; port < ports; port++) {
-        uint32_t speed = port_enable(port);
-        if (speed && device_init(port, speed)) {
-            kprintf("USB: keyboard on port %u\n", port + 1);
+        struct device d = { .speed = port_enable(port), .root_port = port + 1 };
+        if (d.speed && device_init(&d)) {
             request_report();
             return;
         }

@@ -114,14 +114,6 @@ static uint32_t failed_status;          /* REG_INTERRUPT when wait_for last fail
 static uint32_t reg(uint32_t offset) { return mmio_read(base + offset); }
 static void set_reg(uint32_t offset, uint32_t value) { mmio_write(base + offset, value); }
 
-/* Time limits use the generic timer's counter (CNTPCT_EL0, CNTFRQ_EL0 ticks per second). */
-static uint64_t deadline(uint32_t ms)
-{
-    return read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) * ms / 1000;
-}
-
-static bool past(uint64_t when) { return read_sysreg(cntpct_el0) >= when; }
-
 /* Waits until any of the bits is set in REG_INTERRUPT (and clears them); false on an error
  * (the command and data lines are then reset) or a timeout. */
 static bool wait_for(uint32_t bits)

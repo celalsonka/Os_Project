@@ -37,7 +37,7 @@
 /* MAIR_EL1: 8 memory types, one byte each; a page names its type by slot number. */
 #define ATTR_NORMAL     0               /* 0xFF: RAM, write-back cached */
 #define ATTR_DEVICE     1               /* 0x00: device registers, every access goes out in order */
-#define ATTR_NONCACHED  2               /* 0x44: RAM the GPU reads (framebuffer), not cached */
+#define ATTR_NONCACHED  2               /* 0x44: RAM the GPU or a PCIe device reads, not cached */
 #define MAIR_VALUE      (0xFFULL << (8 * ATTR_NORMAL) | 0x00ULL << (8 * ATTR_DEVICE) | \
                          0x44ULL << (8 * ATTR_NONCACHED))
 
@@ -109,10 +109,21 @@ bool arch_map(uint64_t space, uint64_t virt, uint64_t phys, int flags)
     bool exec = flags & MAP_EXEC, user = flags & MAP_USER;
     uint64_t entry = phys | PTE_VALID | PTE_PAGE | PTE_AF | PTE_INNER_SHARE |
                      PTE_ATTR(flags & MAP_DEVICE ? ATTR_DEVICE :
-                              flags & MAP_FRAMEBUFFER ? ATTR_NONCACHED : ATTR_NORMAL) |
+                              flags & (MAP_FRAMEBUFFER | MAP_DMA) ? ATTR_NONCACHED : ATTR_NORMAL) |
                      (flags & MAP_WRITE ? 0 : PTE_READ_ONLY) | (user ? PTE_EL0 : 0) |
                      (exec && !user ? 0 : PTE_PXN) | (exec && user ? 0 : PTE_UXN);
-    return set_entry(space, virt, entry);
+    if (!set_entry(space, virt, entry))
+        return false;
+    /* A DMA page was RAM until now, so the cache may still hold its lines (the zeroes pmm_alloc
+     * wrote): write them to RAM and drop them ("dc civac" works on the physical address,
+     * whatever the mapping), or an evicted line could later overwrite what the device wrote. */
+    if (flags & MAP_DMA) {
+        uint64_t line = dcache_line();
+        for (uint64_t a = virt; a < virt + PAGE_SIZE; a += line)
+            __asm__ volatile("dc civac, %0" : : "r"(a) : "memory");
+        __asm__ volatile("dsb sy" : : : "memory");
+    }
+    return true;
 }
 
 bool arch_translate(uint64_t space, uint64_t virt, uint64_t *phys, int *flags)

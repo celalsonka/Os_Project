@@ -22,9 +22,11 @@ qemu_args() {
          -drive format=raw,if=ide,index=1,file="$1"
 }
 
-# Only a USB keyboard: an xHCI controller with a USB keyboard on it, and no PS/2 controller
+# Only a USB keyboard: an xHCI controller, a hub on its port 1 and a USB keyboard on the hub's
+# port 2 (as on the Pi 4, where every socket is behind a hub), and no PS/2 controller
 # (i8042=off), so every key must come through kernel/usb.c.
-USB_ONLY="-M pc,i8042=off -device qemu-xhci -device usb-kbd"
+USB_ONLY="-M pc,i8042=off -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1
+          -device usb-kbd,bus=xhci.0,port=1.2"
 
 if [ "${1:-}" != "--test" ]; then
     # USB=1 make run: type on the USB keyboard instead of the PS/2 one
@@ -182,7 +184,7 @@ stop
 fsck.fat -n $DISK > /dev/null || { echo "FAILED: fsck.fat reports errors"; fsck.fat -n $DISK; exit 1; }
 mtype -i $DISK ::test.c | grep -q 'printf("sum=%d' || { echo "FAILED: test.c not readable on the host"; exit 1; }
 start 2 "$USB_ONLY"
-grep -aq "^USB: keyboard on port" "$SERIAL" || fail "no USB keyboard found"
+grep -aqE "^USB: keyboard on port [0-9]+\.2" "$SERIAL" || fail "no USB keyboard found behind the hub"
 run "ls" "  test "
 run "test" "sum=55"
 echo "6 persistence ok: the compiled program survives a reboot; fsck.fat finds no errors"
