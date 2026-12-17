@@ -1,0 +1,47 @@
+# 10 — Geliştirme günlüğü
+
+> Her iş paketi bitince **bir girdi** eklenir (en üste, en yeni önce). Amaç: yeni bir oturumda (ya da tez yazarken)
+> "ne zaman, ne yaptık, neyi öğrendik" sorusunun tek yerden cevaplanması. Ayrıntı buraya değil, ilgili belgeye:
+> mimari → `Sistem_Yapısı.md`, karar → `09`, hata dersi → `05`. Girdi kısa tutulur (3-6 satır).
+> Claude Code'daki Stop hook'u (`.claude/hooks/log-reminder.sh`) bu dosyada yer almayan yeni commit görürse hatırlatır:
+> günlük girdisini kodla **aynı commit'e** koy.
+
+Biçim:
+```
+## YYYY-AA-GG — <başlık>  (commit'ler / PR)
+- Yapılan: ...
+- Doğrulama: make test / gerçek donanım / denenmedi ...
+- Öğrenilen / dikkat: ...
+- Açık kalan: ...
+```
+
+## 2026-12-17 — Proje hafızası: geliştirme günlüğü + Stop hook
+- Yapılan: bu günlük; geçmiş commit'lerden geriye dönük girdiler; `.claude/settings.json` Stop hook'u
+  (günlüğe girmemiş commit varsa oturum sonunda Claude'a hatırlatır); Graphify kod grafı (`pipx install graphifyy`, çıktı `graphify-out/`, eski `referans/` kodu `.graphifyignore` ile dışarıda).
+- Doğrulama: hook betiği elle çalıştırıldı (günlük güncelken sessiz, yeni commit varken uyarı).
+- Not: OS koduna dokunulmadı.
+
+## 2026-12-12 — Gerçek Raspberry Pi 4: ilk açılış ve SD düzeltmeleri  (17bca9e, 308e492, d8c3ad3 · PR #1-#3)
+- Yapılan: Pi 4 taşıması master'a birleşti (PR #1). Gerçek Pi'de firmware → çekirdek → komut satırı (seri), bellek,
+  EMMC2 SD kart, programlar, OS içinde `cc`, zincirleme yükleyici çalıştı.
+- Hata 1: SD okumada CRC hataları → veri saati 25 → 12,5 MHz, hatada CMD13 + 10 ms + yeniden deneme (PR #2).
+- Hata 2: yavaş bir yazma zaman aşımına düştü → bekleme döngüleri yazmaç okuma sayısı yerine süreye (1 s) bağlandı (PR #3).
+- Açık kalan: karttaki çekirdek PR #3'ün "DIAG" sürümü (temiz `kernel8.img` karta kopyalanmalı); yavaş yazmanın
+  gerçek süresi ölçülmedi; Pi'de USB klavye (PCIe + VL805) ve HDMI'yi gözle doğrulama.
+
+## 2026-12-06 — Raspberry Pi 4 taşıması (QEMU raspi4b) + USB klavye  (21143a0 … ec5ba8a)
+- Yapılan: `ARCH` altyapısı; aarch64 açılışı + PL011; istisnalar, GIC-400, generic timer; mailbox → `boot_info`, HDMI;
+  MMU, görevler, EL0; SD kart + FAT, seri klavye; UART zincirleme yükleyici; `cc` aarch64 arka ucu;
+  x86'da xHCI + USB HID klavye (ortak kod). Kararlar K18-K22 (`09`), hata dersleri `05` §8b.
+- Doğrulama: `make test` iki mimaride geçti, ekran görüntüleri kontrol edildi.
+- Ayrıca: kullanıcı Makefile ve açılış kodunu kendi yorumlarıyla çalıştı, yorum hataları düzeltildi (0dcd5fc).
+
+## 2026-11-26 — Sıfırdan yeniden başlangıç: BIOS ile açılan sistem  (043230c … ae53af1)
+- Yapılan: UEFI sürümü kaldırıldı (`uefi-son` etiketi). Kendi iki aşamalı yükleyicimiz; kesmeler, bellek, görevler,
+  kullanıcı modu, sistem çağrıları, klavye/tty, spawn/wait, ATA + FAT16, editör, OS içinde C derleyicisi (`cc`);
+  OS tamamen İngilizce. Kararlar K1-K16.
+- Doğrulama: `make test` (QEMU, seri log + ekran görüntüleri).
+
+## 2026-10-28 … 10-31 — İlk sürüm (UEFI / gnu-efi)  (850253e … 9680953)
+- Yapılan: UEFI yükleyici, bellek haritası, GOP framebuffer, kernel'e devir, metin konsolu.
+- Sonuç: kütüphane bağımlılığı ve karmaşıklık nedeniyle bırakıldı (K1).
