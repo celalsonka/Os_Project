@@ -79,7 +79,8 @@ void arch_dma_barrier(void);
 _Noreturn void kernel_main(struct boot_info *bi);    /* After the architecture's start-up code */
 void kernel_timer_tick(void);                   /* On every timer interrupt */
 void kernel_key_pressed(uint32_t c);            /* On a key press: Unicode, '\n' '\b', Ctrl+C = 3 */
-uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3);
+void kernel_key_event(uint8_t key, bool pressed); /* Every press and release (key number of keymap.h), for games */
+uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4);
 _Noreturn void kernel_user_fault(void);         /* A user program caused a CPU fault */
 
 #endif

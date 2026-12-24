@@ -29,6 +29,20 @@ Biçim:
 - Açık kalan: VL805 firmware sürümü bildirimden sonra da 0 okunuyor (klavye yine çalışıyor); HDMI gözle görülmedi;
   hub arkasında hub aranmaz.
 
+## 2026-12-17 — DOOM sanal makinede çalışıyor  (doom dalı)
+- Yapılan: yeni sistem çağrıları `draw` (11), `file_size`/`file_read_at` (12-13, 4. argüman R10/X3), `key_event` (14);
+  program sınırı 8 → 32 MiB; FAT okuma istenen bayttan; PS/2 ve USB sürücüleri basma/bırakma olayı verir (`tty.c`
+  olay kuyruğu). DOOM (doomgeneric, GPL) `user/doom/`'a kopyalandı, `port/` bizim: küçük libc + platform kodu.
+  Deneme programları `colors`, `bigprog`.
+- Doğrulama: `make test` iki mimaride (6c: sanal PC'de USB klavyeyle menüden çıkış, sanal Pi'de demo + Ctrl+C);
+  `-timedemo demo1` sanal PC'de (KVM) 1466 fps; elle: yürüme, ateş (mermi azalıyor), silah değiştirme.
+- Öğrenilen / dikkat: programlarda float yok → DOOM'un 4 dosyasında `OS port:` değişikliği; doomgeneric ayar
+  dosyası kaydetmeyi kendisi kapatmış; Makefile'da `:=` sırası (değişken kullanılmadan önce tanımlanmalı).
+- İnceleme (bağımsız gözden geçirme) düzeltmeleri: kullanıcı adres denetiminde `addr + len` taşması (eskiden beri
+  vardı; program çekirdeği çökertebiliyordu); çağrı sınırı 64 → 256 KiB (64 KiB'tan büyük kayıt yazılamıyor, DOOM
+  eski kaydı yine de siliyordu); libc'de `sscanf`, `malloc` taşması, `printf` eksi genişlik.
+- Açık kalan: gerçek Pi'de DOOM için Pi USB klavye (2026-12-24'te yapıldı, birleştirildi); ses yok.
+
 ## 2026-12-17 — Proje hafızası: geliştirme günlüğü + Stop hook
 - Yapılan: bu günlük; geçmiş commit'lerden geriye dönük girdiler; `.claude/settings.json` Stop hook'u
   (günlüğe girmemiş commit varsa oturum sonunda Claude'a hatırlatır); Graphify kod grafı (`pipx install graphifyy`, çıktı `graphify-out/`, eski `referans/` kodu `.graphifyignore` ile dışarıda).

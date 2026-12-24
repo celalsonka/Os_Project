@@ -17,6 +17,8 @@
 #include "arch.h"
 #include "console.h"
 #include "exe.h"
+#include "fb.h"
+#include "fbcon.h"
 #include "fs.h"
 #include "heap.h"
 #include "kprintf.h"
@@ -32,9 +34,12 @@
 #define ARG_MAX      256
 #define ARG_ADDR     (STACK_TOP - ARG_MAX)
 #define NAME_MAX     16                                 /* "8.3" names fit easily */
-#define MAX_IO       (64 * 1024)                        /* Most bytes moved by one call */
+#define MAX_IO       (256 * 1024)   /* Most bytes moved by one call (it runs with interrupts off). Files
+                                       are written whole: DOOM's largest savegame (176 KiB) must fit */
 #define C_EXTENSION  ".c"
 #define COMPILER     "cc"
+
+static int screen_task;                 /* The task whose picture is on the screen (0 = text) */
 
 static void enter_program(void *arg)
 {
@@ -102,7 +107,7 @@ int process_spawn(const char *name, const char *arg, bool attach)
         return -1;
     uint8_t *image = kmalloc((size_t)size);
     uint64_t space = 0;
-    if (image && fs_read(name, image, (size_t)size) == size)
+    if (image && fs_read(name, image, 0, (size_t)size) == size)
         space = build_space(image, (size_t)size, arg);
     kfree(image);
     if (!space)
@@ -124,13 +129,20 @@ bool process_wait(int id, int *exit_code)
     bool ok = task_wait(id, exit_code);
     if (foreground)
         tty_set_foreground(self);
+    /* The program ended with its picture still up (a game that quit or was stopped): give the
+     * screen back to the console. If it wrote text after drawing, that text is left alone. */
+    if (ok && id == screen_task) {
+        fbcon_clear();
+        screen_task = 0;
+    }
     return ok;
 }
 
 /* Is [addr, addr+len) entirely inside the program's own pages? */
-static bool user_buffer_ok(uint64_t addr, uint64_t len)
+static bool user_pages_ok(uint64_t addr, uint64_t len)
 {
-    if (len > MAX_IO || addr < USER_SPACE_BASE || addr + len > USER_SPACE_END)
+    /* addr + len is not computed: it could wrap around past 2^64 and pass the test */
+    if (addr < USER_SPACE_BASE || addr > USER_SPACE_END || len > USER_SPACE_END - addr)
         return false;
     for (uint64_t page = addr & ~(uint64_t)(PAGE_SIZE - 1); page < addr + len; page += PAGE_SIZE) {
         uint64_t phys;
@@ -139,6 +151,11 @@ static bool user_buffer_ok(uint64_t addr, uint64_t len)
             return false;
     }
     return true;
+}
+
+static bool user_buffer_ok(uint64_t addr, uint64_t len)
+{
+    return len <= MAX_IO && user_pages_ok(addr, len);
 }
 
 /* Copies a string given by the program (at most size-1 bytes) into a kernel buffer. */
@@ -163,25 +180,42 @@ static uint64_t sys_spawn(uint64_t name_ptr, uint64_t arg_ptr)
     return id < 0 ? SYS_ERROR : (uint64_t)id;
 }
 
-static uint64_t sys_file(uint64_t num, uint64_t name_ptr, uint64_t buf, uint64_t len)
+static uint64_t sys_file(uint64_t num, uint64_t name_ptr, uint64_t buf, uint64_t len, uint64_t offset)
 {
     char name[NAME_MAX];
     if (!copy_user_string(name, name_ptr, sizeof(name)))
         return SYS_ERROR;
     if (num == SYS_FILE_DELETE)
         return fs_delete(name) ? SYS_ERROR : 0;
+    if (num == SYS_FILE_SIZE) {
+        long size = fs_size(name);
+        return size < 0 ? SYS_ERROR : (uint64_t)size;
+    }
     if (!user_buffer_ok(buf, len))
         return SYS_ERROR;
     if (num == SYS_FILE_WRITE)
         return fs_write(name, (const void *)buf, len) ? SYS_ERROR : 0;
-    long n = fs_read(name, (void *)buf, len);
+    long n = fs_read(name, (void *)buf, num == SYS_FILE_READ_AT ? offset : 0, len);
     return n < 0 ? SYS_ERROR : (uint64_t)n;
+}
+
+/* A frame may be larger than MAX_IO (a 1024x768 one is 3 MiB): its size is bounded by the
+ * screen instead. */
+static uint64_t sys_draw(uint64_t pixels, uint64_t width, uint64_t height)
+{
+    const struct framebuffer_info *fb = fb_info();
+    if (width == 0 || height == 0 || width > fb->width || height > fb->height ||
+        !user_pages_ok(pixels, width * height * sizeof(uint32_t)))
+        return SYS_ERROR;
+    fb_draw_image((const uint32_t *)pixels, (uint32_t)width, (uint32_t)height);
+    screen_task = task_current()->id;
+    return 0;
 }
 
 /* Entered through an interrupt gate, so interrupts are off: each call runs without being
  * preempted until it blocks. The program's address space is active, so checked user
  * addresses can be accessed directly. */
-uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
+uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4)
 {
     switch (num) {
     case SYS_EXIT:
@@ -189,6 +223,8 @@ uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
     case SYS_WRITE:
         if (!user_buffer_ok(a1, a2))
             return SYS_ERROR;
+        if (task_current()->id == screen_task)  /* Back to text: keep it at the program's end */
+            screen_task = 0;
         for (uint64_t i = 0; i < a2; i++)
             console_putc(((const char *)a1)[i]);
         return a2;
@@ -212,7 +248,13 @@ uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3)
     case SYS_FILE_READ:
     case SYS_FILE_WRITE:
     case SYS_FILE_DELETE:
-        return sys_file(num, a1, a2, a3);
+    case SYS_FILE_SIZE:
+    case SYS_FILE_READ_AT:
+        return sys_file(num, a1, a2, a3, a4);
+    case SYS_DRAW:
+        return sys_draw(a1, a2, a3);
+    case SYS_KEY_EVENT:
+        return tty_key_event();
     default:
         return SYS_ERROR;
     }

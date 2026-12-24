@@ -6,6 +6,8 @@
  * "foreground" task. When the shell runs a program in the foreground it hands the keyboard
  * over; Ctrl+C stops that program. Line editing (echo, Backspace) happens here, so the shell
  * and the read system call of programs share the same code.
+ * A game reads key presses and releases instead of lines (key_event system call): once the
+ * foreground task asks for an event, keys go into a second ring buffer as events.
  */
 #include "tty.h"
 
@@ -15,6 +17,7 @@
 #include "fbcon.h"
 #include "kprintf.h"
 #include "string.h"
+#include "syscall.h"
 #include "task.h"
 #include "utf8.h"
 
@@ -25,6 +28,38 @@ static uint32_t buffer[BUFFER_SIZE];
 static uint32_t head, tail;             /* Changed with interrupts disabled */
 static int foreground;                  /* Id of the foreground task */
 static const char input_event;          /* Wait channel: "a key arrived or the foreground changed" */
+static uint16_t events[BUFFER_SIZE];    /* KEY_EVENT_PRESSED | key number */
+static uint32_t event_head, event_tail;
+static int event_reader;                /* The task reading events (0 = none): keys skip the line buffer */
+
+/* Does the foreground task read events? (A task that has ended is no longer in front.) */
+static bool events_wanted(void)
+{
+    return event_reader != 0 && event_reader == foreground;
+}
+
+void kernel_key_event(uint8_t key, bool pressed)
+{
+    if (events_wanted() && event_head - event_tail < BUFFER_SIZE)
+        events[event_head++ % BUFFER_SIZE] = (pressed ? KEY_EVENT_PRESSED : 0) | key;
+}
+
+uint32_t tty_key_event(void)
+{
+    uint64_t irq = arch_irq_save();
+    uint32_t e = 0;
+    int self = task_current()->id;
+    if (self == foreground) {
+        if (event_reader != self) {     /* First call: from now on this task gets events */
+            event_reader = self;
+            event_tail = event_head;
+        }
+        if (event_tail != event_head)
+            e = events[event_tail++ % BUFFER_SIZE];
+    }
+    arch_irq_restore(irq);
+    return e;
+}
 
 void kernel_key_pressed(uint32_t c)
 {
@@ -36,6 +71,8 @@ void kernel_key_pressed(uint32_t c)
         }
         return;
     }
+    if (events_wanted())                /* The game gets the key as an event instead */
+        return;
     if (head - tail < BUFFER_SIZE)      /* A full buffer drops the key */
         buffer[head++ % BUFFER_SIZE] = c;
     task_wake(&input_event);

@@ -223,8 +223,13 @@ static const uint8_t usage_to_key[] = {
     [0x28] = 0x1C, 0x01, 0x0E, 0x0F, 0x39,          /* Enter, Esc, Backspace, Tab, Space */
     [0x2D] = 0x0C, 0x0D, 0x1A, 0x1B, 0x2B, 0x2B,    /* - = [ ] \ and the non-US # key */
     [0x33] = 0x27, 0x28, 0x29, 0x33, 0x34, 0x35,    /* ; ' ` , . / */
+    [0x4F] = 0x4D, 0x4B, 0x50, 0x48,                /* Arrows right, left, down, up = keypad 6 4 2 8 */
     [0x55] = 0x37, [0x58] = 0x1C, [0x64] = 0x56,    /* Keypad *, keypad Enter, the < > key */
 };
+
+/* Bits of the report's modifier byte -> key numbers: left Ctrl, Shift, Alt, GUI, then the
+ * right ones. 0 = not passed on. */
+static const uint8_t modifier_key[8] = { 0x1D, 0x2A, 0x38, 0, 0x1D, 0x36, 0x38, 0 };
 
 static uint64_t base, op, runtime, doorbells;   /* Register blocks (identity mapped) */
 static uint32_t context_size;                   /* 32 or 64 bytes */
@@ -714,6 +719,20 @@ static void key_down(uint8_t usage, uint8_t modifiers)
         kernel_key_pressed(c);
 }
 
+static bool held(const uint8_t *r, uint8_t usage)
+{
+    for (int i = REPORT_FIRST_KEY; i < REPORT_SIZE; i++)
+        if (r[i] == usage)
+            return true;
+    return false;
+}
+
+static void key_event(uint8_t usage, bool pressed)
+{
+    if (usage < sizeof(usage_to_key) && usage_to_key[usage])
+        kernel_key_event(usage_to_key[usage], pressed);
+}
+
 /* Takes the report the controller just wrote. A key press may not return here: Ctrl+C stops
  * the running program and switches to another task. So everything else is done first: the
  * report is copied, the next one requested, and "previous" updated; the keys go last. */
@@ -726,13 +745,20 @@ static void handle_report(bool ok)
         return;
     memcpy(before, previous, REPORT_SIZE);
     memcpy(previous, now, REPORT_SIZE);
+    /* A report lists the keys held now: comparing it with the previous one gives the presses
+     * and releases (games need both). */
+    for (int bit = 0; bit < 8; bit++)
+        if ((now[0] ^ before[0]) >> bit & 1 && modifier_key[bit])
+            kernel_key_event(modifier_key[bit], now[0] >> bit & 1);
     for (int i = REPORT_FIRST_KEY; i < REPORT_SIZE; i++) {
-        bool held_before = false;
-        for (int j = REPORT_FIRST_KEY; j < REPORT_SIZE; j++)
-            held_before |= before[j] == now[i];
-        if (now[i] && !held_before)
-            key_down(now[i], now[0]);
+        if (before[i] && !held(now, before[i]))
+            key_event(before[i], false);
+        if (now[i] && !held(before, now[i]))
+            key_event(now[i], true);
     }
+    for (int i = REPORT_FIRST_KEY; i < REPORT_SIZE; i++)
+        if (now[i] && !held(before, now[i]))
+            key_down(now[i], now[0]);
 }
 
 void usb_poll(void)

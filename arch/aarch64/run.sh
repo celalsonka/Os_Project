@@ -115,10 +115,14 @@ echo "2 fonts and scrolling ok"
 # 3) Programs (built with the cross compiler), tasks, memory protection
 run "ls" "  readme.txt "
 run "hello" "Hello! I am a program running in user mode"
-run "counter &" "\\[3\\] counter running in the background"
-run "ps" "  3 .*counter"
+run "colors" "colors: drew 60 frames"           # Pixels through the draw system call
+screenshot draw
+run "bigprog" "bigprog: 12 MiB program; .* same as whole"   # Big program, file read from any offset
+run "counter &" "\\[5\\] counter running in the background"
+run "ps" "  5 .*counter"
 wait_for "counter: 5"
 run "crash" "Program fault: Data abort.*address 0x100000"
+wait_for "crash: the kernel refused a bad address"
 wait_for "\\[crash\\] exit code 255"
 echo "3 programs, multitasking and memory protection ok"
 
@@ -172,6 +176,20 @@ run "cat copy.txt" "note"
 run "test" "sum=55"
 echo "6 persistence ok: the compiled program survives a reboot; fsck.fat finds no errors"
 
+# 6c) DOOM: a 17 MiB program of 80 files with its own C library, reading its 4 MiB game data
+#     with file_read_at and drawing frames (draw). The serial port gives characters, not key
+#     presses and releases, so here DOOM only plays its demo; Ctrl+C ends it.
+type_text "doom"
+printf '\r' >&4
+wait_for "I_InitGraphics: Auto-scaling" 120
+wait_for " adding doom1.wad"
+sleep 10                                    # The title screen, then the first demo
+screenshot doom
+printf '\x03' >&4
+wait_for "\\[doom\\] exit code 255"
+run "echo doom done" "doom done"
+echo "6c DOOM ok: game data loaded, frames drawn, stopped with Ctrl+C"
+
 # 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)
 run "fault" "EXCEPTION: Data abort.*address 0x0"
 wait_for "PANIC: CPU exception in the kernel"
@@ -187,4 +205,4 @@ wait_for "Kernel ready" 90
 run "hello" "Hello! I am a program running in user mode"
 echo "8 UART chain loader ok"
 stop
-echo "PASSED. Screenshots: $BUILD/screen1..3.png"
+echo "PASSED. Screenshots: $BUILD/screen1..3.png, screendraw.png, screendoom.png"

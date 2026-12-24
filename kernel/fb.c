@@ -62,3 +62,22 @@ void fb_draw_bitmap(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
             p[i] = (line[i / 8] & (0x80 >> (i % 8))) ? fg : bg;
     }
 }
+
+void fb_draw_image(const uint32_t *pixels, uint32_t w, uint32_t h)
+{
+    if (w == 0 || h == 0 || !fits(0, 0, w, h))
+        return;
+    /* The largest whole-number enlargement that fits: each source pixel becomes a
+     * scale x scale square, so the image stays sharp (DOOM's 320x200 -> 960x600). */
+    uint32_t scale = fb.width / w < fb.height / h ? fb.width / w : fb.height / h;
+    uint32_t x0 = (fb.width - w * scale) / 2, y0 = (fb.height - h * scale) / 2;
+    for (uint32_t j = 0; j < h * scale; j++) {
+        uint32_t *p = row(y0 + j) + x0;
+        const uint32_t *src = pixels + (j / scale) * w;
+        for (uint32_t i = 0; i < w; i++) {
+            uint32_t color = fb_color(src[i]);
+            for (uint32_t k = 0; k < scale; k++)
+                *p++ = color;
+        }
+    }
+}

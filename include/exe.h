@@ -20,7 +20,7 @@
 
 #define EXE_MAGIC        0x31455845u            /* "EXE1" in little-endian */
 #define EXE_HEADER_SIZE  16
-#define EXE_MEMORY_MAX   (8 * 1024 * 1024)      /* Largest program the kernel will load */
+#define EXE_MEMORY_MAX   (32 * 1024 * 1024)     /* Largest program the kernel will load (DOOM: ~12 MiB) */
 
 struct exe_header {
     uint32_t magic;

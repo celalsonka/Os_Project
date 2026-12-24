@@ -129,7 +129,7 @@ static char *load_file(const char *name, long *size)
 {
     *size = fs_size(name);
     char *data = *size >= 0 ? kmalloc((size_t)*size + 1) : NULL;
-    if (data && fs_read(name, data, (size_t)*size) == *size) {
+    if (data && fs_read(name, data, 0, (size_t)*size) == *size) {
         data[*size] = '\0';
         return data;
     }

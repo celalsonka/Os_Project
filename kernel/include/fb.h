@@ -26,4 +26,8 @@ void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color
 void fb_draw_bitmap(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     const uint8_t *bits, uint32_t stride, uint32_t fg, uint32_t bg);
 
+/* Draws a w x h image of 0xRRGGBB pixels (rows one after another), enlarged by the largest
+ * whole number that fits the screen and centred. Used by programs (SYS_DRAW). */
+void fb_draw_image(const uint32_t *pixels, uint32_t w, uint32_t h);
+
 #endif
