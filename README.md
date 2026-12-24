@@ -18,6 +18,8 @@ OS'in kendisi (kod, yorumlar, mesajlar) İngilizce; belgeler Türkçe.
   ATA PIO disk; Pi'de PL011 UART (konsol + klavye), GIC-400, generic timer, mailbox/HDMI, SD kart, UART zincirleme yükleyici
 - **Dosya sistemi:** FAT16 (salt okunur sistem bölümü + kalıcı, yazılabilir kullanıcı diski)
 - **OS içinde C:** satır editörü (`edit`) ve C alt kümesini doğrudan makine koduna (x86-64 / AArch64) çeviren derleyici (`cc`)
+- **Kelime işlemci:** `word` — A4 sayfa görünümü, kalın/eğik/altı çizili, boy, hizalama, kopyala/yapıştır, geri al, bul;
+  Microsoft Word'ün de açtığı RTF dosyaları (kılavuzu: `word guide.rtf`)
 - **Komut satırı:** `help ls cat rm cp run ps kill mem font uptime ...`; sonuna `&` arka planda çalıştırır
 
 ## Kurulum ve çalıştırma
@@ -37,7 +39,7 @@ sudo apt install gcc binutils nasm make qemu-system-x86 dosfstools mtools consol
 | `make reset-disk` | kalıcı kullanıcı diskini (`user.img`) ilk haline döndürür |
 | `make clean` | `build/` klasörünü siler |
 
-OS açıldıktan sonra örnek: `ls`, `hello`, `counter &`, `ps`, `edit test.c`, `test.c` (derle + çalıştır).
+OS açıldıktan sonra örnek: `ls`, `hello`, `counter &`, `ps`, `edit test.c`, `test.c` (derle + çalıştır), `word mektup.rtf`.
 
 ## Açılış akışı
 ```

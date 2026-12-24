@@ -46,7 +46,7 @@ KERNEL_OBJ := $(KERNEL_C:%.c=$(BUILD)/%.o) $(KERNEL_ASM:%.asm=$(BUILD)/%.asm.o) 
               $(KERNEL_S:%.S=$(BUILD)/%.S.o)
 
 # Programs are listed by hand: ulib.c is in user/ too but is a library, not a program.
-PROGRAMS     := hello greet counter spin crash minish edit cc colors bigprog doom
+PROGRAMS     := hello greet counter spin crash minish edit cc colors bigprog doom word
 DOOM_WAD     := user/doom/doom1.wad
 SYSTEM_FILES := $(PROGRAMS:%=$(BUILD)/programs/%) $(wildcard fs/system/*) $(ARCH_SYSTEM_FILES) \
                 $(DOOM_WAD)
@@ -56,6 +56,8 @@ USER_FILES   := $(wildcard fs/user/*)
 FONT_SRC_DIR := /usr/share/consolefonts
 FONTS := Lat15-Terminus16 Lat15-Terminus24x12 Lat15-Terminus32x16 Lat15-VGA16 Lat15-VGA8
 FONT_FILES := $(FONTS:%=$(BUILD)/fonts/%.psf)
+# The word processor's fonts: five sizes (user/word/font.c)
+WORD_FONT_FILES := $(foreach size,16 20x10 24x12 28x14 32x16,$(BUILD)/fonts/Lat15-Terminus$(size).psf)
 
 # Flags shared by the kernel and the programs:
 # -std=c11 -O2 -g         : C11, optimised, with debug info (for GDB)
@@ -150,6 +152,19 @@ $(BUILD)/user/ulib.o: USER_CFLAGS += -falign-functions=4
 $(BUILD)/user/%.elf: $(BUILD)/user/%.o $(BUILD)/user/ulib.o user/user.ld
 	$(LD) $(LDFLAGS) -T user/user.ld $(filter %.o,$^) -o $@
 
+# ---- The word processor ----
+# user/word/*.c, plus the kernel's UTF-8 code compiled a second time as program code (-fpie).
+WORD_OBJ := $(patsubst %.c,$(BUILD)/%.o,$(wildcard user/word/*.c)) $(BUILD)/user/word/utf8.o
+$(BUILD)/user/word/utf8.o: kernel/lib/utf8.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -Ikernel/include -c $< -o $@
+
+$(BUILD)/user/word/font.o: $(WORD_FONT_FILES)
+$(BUILD)/user/word/font.o: USER_CFLAGS += -DFONT_DIR='"$(BUILD)/fonts"'
+
+$(BUILD)/user/word.elf: $(WORD_OBJ) $(BUILD)/user/ulib.o user/user.ld
+	$(LD) $(LDFLAGS) -T user/user.ld $(filter %.o,$^) -o $@
+
 # ---- DOOM ----
 # DOOM (user/doom: the doomgeneric version of id Software's source, GPL) is a program made of
 # many files, with its own small C library and platform code in user/doom/port (ours).
@@ -199,7 +214,8 @@ $(BUILD)/user-empty.img: $(USER_FILES)
 	$(call make_volume,$@,USER,$(USER_KIB),$(USER_FILES),$(USER_LBA))
 
 # Header dependencies written by -MMD; "-" ignores them when missing (first build, after clean).
--include $(KERNEL_OBJ:.o=.d) $(wildcard $(BUILD)/user/*.d) $(DOOM_OBJ:.o=.d)
+-include $(KERNEL_OBJ:.o=.d) $(wildcard $(BUILD)/user/*.d) $(DOOM_OBJ:.o=.d) \
+         $(WORD_OBJ:.o=.d)
 
 # ---- Commands ----
 # "make test" tests both architectures one after the other: a change in the shared kernel

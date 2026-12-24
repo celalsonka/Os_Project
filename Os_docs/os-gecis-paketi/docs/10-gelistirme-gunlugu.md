@@ -15,6 +15,15 @@ Biçim:
 - Açık kalan: ...
 ```
 
+## 2026-12-24 — Kelime işlemci `word`  (bu commit)
+- Yapılan: `user/word/` (6 dosya): A4 sayfa görünümü, biçimlendirme, seçim, pano, geri al/yinele, bul, RTF ve düz
+  metin. Çekirdek: `read_key` (15), ok/Home/End/Page/Delete tuşları (PS/2, USB, seri kaçış dizileri), USB tuş tekrarı.
+- Doğrulama: `make test` iki mimaride (5b, x86'da ayrıca USB klavyeyle 6b2). Ana makinede ASan ile rastgele işlem, RTF
+  gidiş-dönüş ve 20.000 bozuk RTF denemesi (kalıcı test değil). Kaydedilen RTF'i .NET RichTextBox doğru okudu.
+- Öğrenilen / dikkat: Terminus'un 28'lik "kalın" fontu normaliyle aynı çizgi kalınlığında → kalın, 1 piksel kaydırıp iki
+  kez çizilerek üretiliyor. Ctrl+I = Tab, Ctrl+H = Backspace, Ctrl+J/M = Enter: kısayol olamaz.
+- Açık kalan: gerçek Pi'de denenmedi; Microsoft Word'ün kendisinde açılmadı; resim, tablo, iki yana yaslama yok.
+
 ## 2026-12-24 — Pi 4'te USB klavye: PCIe + VL805, DMA belleği, hub  (2976874 + bu commit)
 - Yapılan: `arch/aarch64/pci.c` (BCM2711 PCIe: sıfırlama, bağlantı, giriş/çıkış pencereleri, bus 1'e köprü; mailbox ile
   VL805 programı); `arch.h`: `arch_pci_*` → `arch_xhci_base`, `MAP_DMA`, `arch_dma_barrier`; `usb.c`: tek seviye hub

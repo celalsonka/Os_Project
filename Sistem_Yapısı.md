@@ -48,6 +48,10 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       `user/doom/port/` (DOOM'un C kütüphanesi + platform kodu). Oyun verisi `doom1.wad` (shareware, git'e girmez,
       `make` indirip MD5'ini denetler). Sanal PC'de oynanır (`make run` → `doom`); sanal Pi'de demo oynar (seri portta
       basma/bırakma yok). Gerçek Pi'de USB klavyeyle oynanabilir (birleştirildi 2026-12-24; denenmedi)
+- [x] **Kelime işlemci** (`word`, 2026-12-24; `user/word/`): A4 sayfa görünümü (96 dpi), kalın/eğik/altı çizili, 5 boy,
+      hizalama, seçim, pano, geri al/yinele, bul; dosya biçimi **RTF** (Microsoft Word de açar) ya da düz metin. Yeni
+      `read_key` çağrısı, ok/Home/End/Page/Delete tuşları (PS/2, USB, seri kaçış dizileri), USB'de tuş tekrarı.
+      Sanal PC ve sanal Pi'de çalışıyor; gerçek Pi'de denenmedi
 
 **Pi 4 taşıması** (K18-K21; kullanıcı tek seferde istedi, her paket ayrı commit, x86 `make test` hiç bozulmaz)
 - [x] A yorum düzeltmeleri · [x] 0 kararlar + `ARCH` altyapısı
@@ -62,7 +66,7 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       25 → 12,5 MHz, hatada kart durumu (CMD13) + 10 ms ara + yeniden deneme (`sd.c`, ölçümler yorumda)
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
-- [ ] Gerçek Pi'de DOOM'u monitör + USB klavyeyle denemek; Pi'de HDMI ekranı gözle doğrulamak
+- [ ] Gerçek Pi'de `word`'ü ve DOOM'u monitör + USB klavyeyle denemek; Pi'de HDMI ekranı gözle doğrulamak
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
 - [ ] `cc`: struct, switch, unsigned; tam ekran editör (ok tuşları, imleç konumlama)
 - [ ] FAT: alt dizinler ve uzun adlar (LFN); higher-half kernel, `syscall/sysret`
@@ -153,12 +157,13 @@ kümesi ve boyutu 32 baytlık dizin girdisinde. Tür küme sayısıyla belirleni
 | 11 | `draw(pikseller, en, boy)` | 0xRRGGBB resmi ekrana sığan en büyük tam katla büyütüp ortaya çizer (DOOM için); boyut sınırı 256 KiB değil, ekran |
 | 12-13 | `file_size(ad)` `file_read_at(ad, tampon, n, konum)` | dosyayı istenen bayttan okur (DOOM'un 4 MiB'lık oyun dosyası parça parça); sonda 0 |
 | 14 | `key_event()` | sıradaki tuş olayı: `KEY_EVENT_PRESSED` (0x100) \| tuş numarası ("set 1"), yoksa 0; ilk çağrıda satır girişi kapanır |
+| 15 | `read_key(bekle)` | sıradaki tuş: karakter, Ctrl+harf (1-26) ya da `KEY_NAV_*` (oklar...; Shift/Ctrl bitleri); yankısız. İlk çağrıdan sonra Ctrl+C programı durdurmaz, tuş olarak gelir |
 Her kullanıcı adresi (programın kendi `U` sayfası mı?) denetlenir; tek çağrıda en çok 256 KiB (dosyalar bütün yazılır:
 DOOM'un en büyük kaydı 176 KiB).
 
 ## Programlar ve C derleyicisi
 Sistem bölümü: `hello` · `greet` (read) · `counter` (sleep, arka plan) · `spin` (kesintili zamanlayıcı) · `crash`
-(bellek koruması) · `colors` (draw: renk geçişi + kayan kare) · `bigprog` (12 MiB program, `file_read_at`) · `doom` (`user/doom/README.md`) · `minish` (spawn/wait) · `edit` (satır editörü: `p`, `i [n]`, `c n`, `d n`, `w`, `q`) · `cc` · `libc.c`.
+(bellek koruması) · `colors` (draw: renk geçişi + kayan kare) · `bigprog` (12 MiB program, `file_read_at`) · `doom` (`user/doom/README.md`) · `minish` (spawn/wait) · `word` (kelime işlemci; kılavuzu `word guide.rtf`) · `edit` (satır editörü: `p`, `i [n]`, `c n`, `d n`, `w`, `q`) · `cc` · `libc.c`.
 **`cc`** (`user/cc.c`, chibicc'nin aşamaları): sözcükleyici → tipli AST → yığın makinesi tarzı makine kodu (her ifade
 RAX / X0'da, ikili işleçte sağ taraf yığına) → bağlama (çağrı ve adres düzeltmeleri). Assembler yok, komutlar bayt bayt.
 Yalnızca kod üretimi işlemciye bağlı: `cc.c` ne yapılacağını söyler (it, yükle, karşılaştır, atla), arka uç nasıl
@@ -210,8 +215,10 @@ kernel/  main.c     açılış sırası          pmm.c      bitmap sayfa ayırı
 kernel/lib/   string.c, utf8.c, kprintf.c (libc yerine)
 user/         ulib.h/.c (sistem çağrıları, _start, print, mem*/str*), user.ld, programlar (*.c), cc.c (derleyici),
               cc-x86_64.c / cc-aarch64.c (derleyicinin arka uçları, cc.c içine #include edilir)
+user/word/    kelime işlemci: word.c (tuşlar, komutlar), doc.c (metin, seçim, geri alma), view.c (satır/sayfa düzeni,
+              çizim), font.c (5 boy Terminus), rtf.c (RTF/metin okuma-yazma), word.h (hücre biçimi, ortak bildirimler)
 user/doom/    DOOM (doomgeneric, GPL, bizim değil) + port/ (bizim: libc.c, include/, doomgeneric_os.c); doom1.wad indirilir
-fs/system/    sistem bölümüne konan dosyalar (libc.c, readme.txt)   fs/user/  kullanıcı diskinin ilk içeriği
+fs/system/    sistem bölümüne konan dosyalar (libc.c, readme.txt, guide.rtf)   fs/user/  kullanıcı diskinin ilk içeriği
 tests/        cc_test.c (derleyici testi), run_cc_test.sh, host/ (derleyiciyi Linux'ta çalıştıran yardımcılar)
 Os_docs/      planlama belgeleri ve referans uygulama (salt okunur kaynak)
 build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4.png · aarch64: kernel8.img, loader.img,
@@ -249,6 +256,12 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   Oyunlar için ikinci yol: sürücüler her basma/bırakmayı `kernel_key_event` ile bildirir; ön plandaki program
   `key_event` çağrısını bir kez kullanınca tuşlar satır tamponu yerine olay kuyruğuna gider (Ctrl+C yine durdurur).
   Ok tuşları "set 1"de 0xE0 + tuş takımı 8/4/6/2 kodlarıdır, bu numaralarla gelir.
+  Üçüncü yol tam ekran programlar için: `read_key` satır tamponundan tek tuş verir (düzen çekirdekte kalır, seri port da
+  çalışır). Seri portta tek başına Esc, kaçış dizisinin başı sanılır: Esc için iki kez basılır.
+- **`word`:** belge tek dizi; hücre = karakter + biçim bitleri, hizalama paragraf işaretinin (`\n`) hücresinde. Her
+  tuşta tüm belge yeniden dizilir ve ekran baştan çizilir (`draw`). Geri alma = belgenin tam kopyaları (64). Kalın ve
+  eğik, normal harften çizerken üretilir. Boylar Courier New ile aynı genişlikte (10-20 pt): satırlar Word'de de aynı
+  yerden bölünür. Ctrl+I yok (seri portta Tab ile aynı bayt): eğik = Ctrl+T.
 - **Ekran ve programlar:** `draw` programın resmini büyütüp ortaya çizer. Program biterken son resmi hâlâ ekrandaysa
   (sonra yazı yazmadıysa) çekirdek konsolu temizler; yazdıysa o yazı (ör. DOOM'un hata mesajı) kalır.
 - **Disk:** birincil IDE kanalı, ana + yardımcı disk, PIO; dosya sistemi adımları arasında FLUSH CACHE bariyeri.
@@ -268,6 +281,7 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   koruması · 4 `read`, Ctrl+C, `minish` (spawn/wait) · 5 dosya komutları, **editörle C yazıp OS içinde derleme ve
   çalıştırma** · 6 ana makinede `fsck.fat` + `mtype`, yeniden açılışta derlenmiş programın kalıcılığı · 7 çekirdek
   istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off`, `qemu-xhci`, klavye bir `usb-hub`'ın 2. portunda).
+  5b `word` (biçim, kopyala/yapıştır, geri al, bul; kayıt `cat` ile denetlenir), 6b2 USB klavyeyle `word` + tuş tekrarı.
   6c DOOM (USB klavyeyle menüden çıkış). 3. adımda `colors` (draw) ve `bigprog` (32 MiB sınırı, `file_read_at`).
   aarch64 (`raspi4b`): tuşlar seri porttan; 1 klavye · 2 font · 3 programlar · 4 read/Ctrl+C/minish · 5 dosyalar, editör,
   `cc` ve OS içinde `cc_test.c` · 6 fsck + yeniden açılış · 6c DOOM (demo, Ctrl+C) · 7 istisna · 8 zincirleme yükleyici.

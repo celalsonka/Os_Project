@@ -8,6 +8,7 @@
 #include <stdbool.h>
 
 #include "keymap.h"
+#include "syscall.h"
 
 #define KEY_ESC           0x1B    /* The character code of Esc */
 #define CONTROL_MASK      0x1F    /* Ctrl+A = 1 ... Ctrl+Z = 26 */
@@ -40,6 +41,15 @@ static const uint16_t keymap_altgr[KEY_COUNT] = {
     [0x10] = '@', [0x12] = 0x20AC /* € */, [0x1B] = '~', [0x2B] = '`', [0x56] = '|',
 };
 
+/* The arrow block. Its keys share their numbers with the numeric keypad, which therefore
+ * works as arrows too (as on a PC with Num Lock off). */
+static const uint32_t keymap_nav[KEY_COUNT] = {
+    [0x47] = KEY_NAV_HOME, KEY_NAV_UP, KEY_NAV_PAGE_UP,
+    [0x4B] = KEY_NAV_LEFT, [0x4D] = KEY_NAV_RIGHT,
+    [0x4F] = KEY_NAV_END, KEY_NAV_DOWN, KEY_NAV_PAGE_DOWN,
+    [0x53] = KEY_NAV_DELETE,
+};
+
 /* Letter keys: Caps Lock affects only these. On Turkish Q the three letter rows are
  * unbroken (q..ü, a..i, z..ç), so three ranges are enough. */
 static bool is_letter_key(uint8_t key)
@@ -52,6 +62,9 @@ uint32_t keymap_char(uint8_t key, int mods)
 {
     if (key >= KEY_COUNT)
         return 0;
+    if (keymap_nav[key])
+        return keymap_nav[key] | (mods & MOD_SHIFT ? KEY_WITH_SHIFT : 0) |
+               (mods & MOD_CTRL ? KEY_WITH_CTRL : 0);
     if (mods & MOD_CTRL)        /* Only ASCII letters have a control character */
         return keymap_normal[key] >= 'a' && keymap_normal[key] <= 'z'
                    ? keymap_normal[key] & CONTROL_MASK : 0;

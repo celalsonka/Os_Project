@@ -26,6 +26,8 @@ enum syscall_number {
     SYS_FILE_SIZE,      /* file_size(name)               : size in bytes */
     SYS_FILE_READ_AT,   /* file_read_at(name, buffer, size, offset) : bytes read, 0 at the end */
     SYS_KEY_EVENT,      /* key_event()                   : next key press/release, 0 if none (for games) */
+    SYS_READ_KEY,       /* read_key(wait)                : next key as a character or KEY_NAV_*; if
+                           wait is 0 and no key is waiting: 0 (for full-screen programs) */
 };
 
 #define SYS_ERROR ((unsigned long)-1)
@@ -33,5 +35,14 @@ enum syscall_number {
 /* A key event: key number (the PC's "scancode set 1" position, e.g. 0x1E = A) | this bit if
  * the key went down, without it if it came up. */
 #define KEY_EVENT_PRESSED 0x100
+
+/* Keys without a character, as read_key returns them: numbers above the last Unicode code
+ * point (0x10FFFF). KEY_WITH_SHIFT / KEY_WITH_CTRL are added when that key is held too. */
+enum key_nav {
+    KEY_NAV_UP = 0x200000, KEY_NAV_DOWN, KEY_NAV_LEFT, KEY_NAV_RIGHT,
+    KEY_NAV_HOME, KEY_NAV_END, KEY_NAV_PAGE_UP, KEY_NAV_PAGE_DOWN, KEY_NAV_DELETE,
+};
+#define KEY_WITH_SHIFT 0x1000
+#define KEY_WITH_CTRL  0x2000
 
 #endif

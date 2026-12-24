@@ -8,6 +8,7 @@
  * and the read system call of programs share the same code.
  * A game reads key presses and releases instead of lines (key_event system call): once the
  * foreground task asks for an event, keys go into a second ring buffer as events.
+ * A full-screen program (word) reads single keys without echo (read_key system call).
  */
 #include "tty.h"
 
@@ -31,6 +32,7 @@ static const char input_event;          /* Wait channel: "a key arrived or the f
 static uint16_t events[BUFFER_SIZE];    /* KEY_EVENT_PRESSED | key number */
 static uint32_t event_head, event_tail;
 static int event_reader;                /* The task reading events (0 = none): keys skip the line buffer */
+static int key_reader;                  /* The task using read_key (0 = none): Ctrl+C is a key for it */
 
 /* Does the foreground task read events? (A task that has ended is no longer in front.) */
 static bool events_wanted(void)
@@ -63,7 +65,8 @@ uint32_t tty_key_event(void)
 
 void kernel_key_pressed(uint32_t c)
 {
-    if (c == KEY_CTRL_C) {
+    /* In a word processor Ctrl+C means "copy": stopping it would lose the document */
+    if (c == KEY_CTRL_C && !(key_reader != 0 && key_reader == foreground)) {
         int target = foreground;
         if (target != 0) {
             kprintf("^C\n");            /* Print first: if the target is running we never return */
@@ -99,6 +102,18 @@ static uint32_t read_key(void)
     return buffer[tail++ % BUFFER_SIZE];
 }
 
+uint32_t tty_read_key(bool wait)
+{
+    uint64_t irq = arch_irq_save();
+    int self = task_current()->id;
+    key_reader = self;
+    uint32_t c = 0;
+    if (wait || (tail != head && self == foreground))
+        c = read_key();
+    arch_irq_restore(irq);
+    return c;
+}
+
 size_t tty_read_line(char *line, size_t size)
 {
     size_t len = 0;
@@ -121,7 +136,7 @@ size_t tty_read_line(char *line, size_t size)
             kprintf("\b \b");           /* Step back, overwrite with a space, step back again */
             continue;
         }
-        if (c < 0x20)                   /* Tab, Esc and other control characters are ignored */
+        if (c < 0x20 || c >= KEY_NAV_UP)    /* Tab, Esc, other control characters, arrows: ignored */
             continue;
         char bytes[5];
         size_t n = (size_t)utf8_encode(c, bytes);

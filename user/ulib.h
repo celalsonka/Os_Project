@@ -75,6 +75,11 @@ static inline long file_read_at(const char *name, void *buf, size_t size, size_t
  * turns line input off: from then on every key arrives here. */
 static inline long key_event(void) { return syscall3(SYS_KEY_EVENT, 0, 0, 0); }
 
+/* The next key: a Unicode character, '\n', '\b', '\t', Esc (0x1B), Ctrl+letter (1-26) or a
+ * KEY_NAV_* key. Waits for it if wait is true, otherwise returns 0 when there is none. From the
+ * first call on Ctrl+C no longer stops the program: it arrives as key 3. */
+static inline long read_key(bool wait) { return syscall3(SYS_READ_KEY, wait, 0, 0); }
+
 /* Shows a width x height image of 0xRRGGBB pixels, enlarged to fill the screen. */
 static inline long draw(const uint32_t *pixels, size_t width, size_t height)
 {

@@ -255,6 +255,8 @@ uint64_t kernel_syscall(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uin
         return sys_draw(a1, a2, a3);
     case SYS_KEY_EVENT:
         return tty_key_event();
+    case SYS_READ_KEY:
+        return tty_read_key(a1 != 0);
     default:
         return SYS_ERROR;
     }

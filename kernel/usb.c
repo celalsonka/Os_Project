@@ -21,7 +21,7 @@
  * number and goes through the same Turkish Q layout as the PS/2 keyboard (keymap.c).
  *
  * Simplifications: only the first keyboard is used; no interrupts, the event ring is polled
- * on every timer tick (100 Hz: at most 10 ms delay); no key repeat; only one hub level (a hub
+ * on every timer tick (100 Hz: at most 10 ms delay); only one hub level (a hub
  * behind a hub is not searched). Memory from the PMM is identity mapped, so its virtual
  * address is also the physical address the controller needs; the controller reads and writes
  * it directly (DMA), so it is mapped MAP_DMA and arch_dma_barrier orders our accesses.
@@ -190,6 +190,10 @@
 #define MOD_BITS_SHIFT      0x22        /* Left Shift (bit 1), right Shift (bit 5) */
 #define MOD_BITS_ALTGR      0x40        /* Right Alt (bit 6) */
 
+/* Key repeat. A PS/2 keyboard repeats a held key by itself, a USB one leaves it to us. */
+#define REPEAT_DELAY_MS     500
+#define REPEAT_PERIOD_MS    40
+
 #define SPIN_LIMIT          10000000    /* Polls before giving up on the controller */
 
 struct trb {
@@ -223,6 +227,7 @@ static const uint8_t usage_to_key[] = {
     [0x28] = 0x1C, 0x01, 0x0E, 0x0F, 0x39,          /* Enter, Esc, Backspace, Tab, Space */
     [0x2D] = 0x0C, 0x0D, 0x1A, 0x1B, 0x2B, 0x2B,    /* - = [ ] \ and the non-US # key */
     [0x33] = 0x27, 0x28, 0x29, 0x33, 0x34, 0x35,    /* ; ' ` , . / */
+    [0x4A] = 0x47, 0x49, 0x53, 0x4F, 0x51,          /* Home, Page Up, Delete, End, Page Down */
     [0x4F] = 0x4D, 0x4B, 0x50, 0x48,                /* Arrows right, left, down, up = keypad 6 4 2 8 */
     [0x55] = 0x37, [0x58] = 0x1C, [0x64] = 0x56,    /* Keypad *, keypad Enter, the < > key */
 };
@@ -242,6 +247,8 @@ static uint8_t *report;                         /* Where the controller writes k
 static uint8_t previous[REPORT_SIZE];
 static uint32_t key_slot, key_endpoint;         /* 0 = no keyboard */
 static bool caps_lock;
+static uint8_t repeat_key;                      /* Usage code of the last key pressed, 0 = released */
+static uint64_t repeat_at;                      /* When (uptime) it is typed again */
 
 static uint32_t rd(uint64_t addr) { return *(volatile uint32_t *)addr; }
 static void wr(uint32_t value, uint64_t addr) { *(volatile uint32_t *)addr = value; }
@@ -753,9 +760,14 @@ static void handle_report(bool ok)
     for (int i = REPORT_FIRST_KEY; i < REPORT_SIZE; i++) {
         if (before[i] && !held(now, before[i]))
             key_event(before[i], false);
-        if (now[i] && !held(before, now[i]))
+        if (now[i] && !held(before, now[i])) {
             key_event(now[i], true);
+            repeat_key = now[i];
+            repeat_at = uptime_ms() + REPEAT_DELAY_MS;
+        }
     }
+    if (!held(now, repeat_key))
+        repeat_key = 0;
     for (int i = REPORT_FIRST_KEY; i < REPORT_SIZE; i++)
         if (now[i] && !held(before, now[i]))
             key_down(now[i], now[0]);
@@ -770,4 +782,8 @@ void usb_poll(void)
         if (TRB_TYPE_OF(e.control) == TRB_TRANSFER_EVENT && e.control >> 24 == key_slot)
             handle_report(completion_code(&e) == CODE_SUCCESS ||
                           completion_code(&e) == CODE_SHORT_PACKET);
+    if (repeat_key && repeat_key != USAGE_CAPS_LOCK && uptime_ms() >= repeat_at) {
+        repeat_at = uptime_ms() + REPEAT_PERIOD_MS;
+        key_down(repeat_key, previous[0]);      /* Last: like above, it may not return (Ctrl+C) */
+    }
 }
