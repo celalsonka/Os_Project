@@ -240,31 +240,47 @@ long fs_size(const char *name)
     return size;
 }
 
-static long read_chain(const struct volume *v, const struct dirent *e, uint8_t *buf, size_t max)
+/* Reads at most max bytes from byte offset of the file. The chain is followed from its start
+ * to the first cluster wanted: the FAT is in memory, so skipping costs no disk reads. */
+static long read_chain(const struct volume *v, const struct dirent *e, uint8_t *buf,
+                       uint64_t offset, size_t max)
 {
+    if (offset >= e->size)
+        return 0;
     uint8_t sector[SECTOR_SIZE];
-    size_t size = e->size < max ? e->size : max, done = 0;
+    uint32_t cluster_bytes = v->sectors_per_cluster * SECTOR_SIZE;
+    size_t size = e->size - offset < max ? e->size - offset : max, done = 0;
     uint32_t cluster = e->cluster;
-    while (done < size) {
+    for (uint64_t skip = offset / cluster_bytes; skip > 0; skip--) {
         if (!valid_cluster(v, cluster))         /* Damaged chain: stop instead of looping */
             return -1;
-        for (uint32_t s = 0; s < v->sectors_per_cluster && done < size; s++, done += SECTOR_SIZE) {
-            size_t part = size - done < SECTOR_SIZE ? size - done : SECTOR_SIZE;
+        cluster = v->fat[cluster];
+    }
+    uint32_t first = offset % cluster_bytes / SECTOR_SIZE;     /* Sector inside the first cluster */
+    uint32_t from = offset % SECTOR_SIZE;                      /* Byte inside the first sector */
+    while (done < size) {
+        if (!valid_cluster(v, cluster))
+            return -1;
+        for (uint32_t s = first; s < v->sectors_per_cluster && done < size; s++) {
+            size_t part = SECTOR_SIZE - from < size - done ? SECTOR_SIZE - from : size - done;
             if (!read_sector(v, cluster_sector(v, cluster) + s, sector))
                 return -1;
-            memcpy(buf + done, sector, part);
+            memcpy(buf + done, sector + from, part);
+            done += part;
+            from = 0;
         }
+        first = 0;
         cluster = v->fat[cluster];
     }
     return (long)size;
 }
 
-long fs_read(const char *name, void *buf, size_t max)
+long fs_read(const char *name, void *buf, uint64_t offset, size_t max)
 {
     struct volume *v;
     uint64_t irq = arch_irq_save();
     const struct dirent *e = locate(name, &v);
-    long result = e ? read_chain(v, e, buf, max) : -1;
+    long result = e ? read_chain(v, e, buf, offset, max) : -1;
     arch_irq_restore(irq);
     return result;
 }

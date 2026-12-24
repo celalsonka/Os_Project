@@ -7,7 +7,8 @@
  * Our kernel belongs in EL1, so this code
  *   1. parks cores 1-3 (this OS uses one core),
  *   2. drops from EL2 to EL1 (an "exception return" to a lower level),
- *   3. clears .bss, sets up the stack and calls arch_boot (boot.c) in C.
+ *   3. clears .bss, sets up the stack and calls arch_boot (boot.c) in C, passing on x0: the
+ *      firmware puts the address of the device tree (its description of the board) there.
  * The MMU stays off until arch_paging_init: all memory is then "device" memory, which allows
  * only aligned accesses (the Makefile passes -mstrict-align).
  * Sources: ARM ARM D1.11 (exception return), D13.2 (HCR_EL2, SCTLR_EL1, SPSR);
@@ -64,7 +65,7 @@ in_el1:
 2:  ldr x1, =stack_top
     mov sp, x1                          // 16-byte aligned: an AAPCS64 (calling convention) rule
     mov x29, #0                         // End of the frame chain (GDB backtraces stop here)
-    bl arch_boot                        // Never returns
+    bl arch_boot                        // arch_boot(x0 = device tree); never returns
 
 park:                                   // Cores 1-3 sleep for good
     wfe                                 // "Wait for event": low-power sleep

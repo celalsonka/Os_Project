@@ -204,6 +204,16 @@
   `arch/aarch64/pci.c` şimdilik "cihaz yok" döner. Pi'de DMA önbellek tutarlılığı (xHCI'nin yazdığı halkalar) da o
   zaman ele alınmalı: x86'da donanım tutarlı, Pi'de değil.
 
+### K23 — Kelime işlemci: RTF dosyaları, `read_key` çağrısı
+- Tarih / Durum: 2026-12-24 / **Kabul**
+- Soru: `word` belgeleri hangi biçimde saklasın, tuşları nasıl alsın?
+- Seçenekler: biçim (A) kendi ikili biçimimiz · (B) RTF · (C) .docx (ZIP + XML). Tuşlar (A) `key_event` + programda
+  klavye düzeni · (B) düzeni çekirdekte bırakan yeni çağrı
+- Karar: ikisinde de **B**. RTF düz metindir, küçük bir alt kümesi yeter ve başka programlar da açar; .docx sıkıştırma ve
+  XML gerektirir. `read_key` ile Türkçe Q tablosu tek yerde kalır ve Pi'nin seri portu da klavye olarak çalışır.
+- Sonuçlar ve riskler: bilinmeyen RTF komutları atlanır; Word'de yazılmış zengin bir belge burada kaydedilirse resim ve
+  tabloları kaybolur. `read_key` kullanan program Ctrl+C ile durdurulamaz.
+
 ## 4. Aşama notu şablonu (`docs/asamalar/NN-ad.md`)
 Her aşama sonunda Claude (kullanıcı onayladıktan sonra) **1-2 sayfalık** bir not yazar. Tez bölümünün iskeleti olarak tasarlandı. Dosya adı `docs/asamalar/05-gdt-idt.md` gibi. Dil: Türkçe, açık, süssüz.
 

@@ -41,6 +41,13 @@ void arch_wait_for_interrupt(void)
     __asm__ volatile("sti; hlt" : : : "memory");
 }
 
+/* PCI devices see the CPU's caches on the PC, so only the order matters: mfence finishes
+ * every earlier load and store before any later one. */
+void arch_dma_barrier(void)
+{
+    __asm__ volatile("mfence" : : : "memory");
+}
+
 /* A new task's stack is prepared with a frame that arch_context_switch "restores" the first
  * time: 6 zeroed registers and entry as the return address. The fake return address on top
  * gives entry the stack alignment the C calling convention expects (RSP % 16 == 8). */

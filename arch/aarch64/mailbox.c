@@ -30,6 +30,7 @@
 
 #define TAG_GET_ARM_MEMORY      0x00010005
 #define TAG_GET_CLOCK_RATE      0x00030002
+#define TAG_NOTIFY_XHCI_RESET   0x00030058
 #define TAG_ALLOCATE_BUFFER     0x00040001
 #define TAG_GET_PITCH           0x00040008
 #define TAG_SET_PHYSICAL_SIZE   0x00048003
@@ -141,4 +142,16 @@ uint32_t mailbox_clock_rate(uint32_t clock_id)
     int rate = add_tag(&at, TAG_GET_CLOCK_RATE, 2, id, 1);
     finish(at);
     return mailbox_call() ? message[rate + 1] : 0;
+}
+
+/* After a reset, the VL805 USB chip has no program of its own to run: the firmware loads it
+ * (from the Pi's boot EEPROM). pci_address: the chip's bus << 20 | slot << 15 | function << 12.
+ * Source: Linux drivers/firmware/raspberrypi.c, rpi_firmware_init_vl805. */
+bool mailbox_notify_xhci_reset(uint32_t pci_address)
+{
+    const uint32_t address[] = { pci_address };
+    int at = 2;
+    add_tag(&at, TAG_NOTIFY_XHCI_RESET, 1, address, 1);
+    finish(at);
+    return mailbox_call();
 }

@@ -9,7 +9,7 @@ firmware'i ile açılır; yükleyici, kernel ve kernel'in kütüphanesi tamamen 
 | Platform | Mimari | Durum |
 |---|---|---|
 | **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif, **referans platform** (K18) |
-| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | QEMU `raspi4b`'de ve **gerçek Pi 4'te** çalışıyor (2026-12-12; HDMI ekran ve USB klavye gerçek Pi'de henüz yok/görülmedi) |
+| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | QEMU `raspi4b`'de ve **gerçek Pi 4'te** çalışıyor (2026-12-12; USB klavye 2026-12-24'te gerçek Pi'de çalıştı; HDMI ekran gözle görülmedi) |
 
 ## Durum
 Aşamalara esnek bakılıyor: kullanıcı birkaç aşamayı tek seferde isteyebilir. Yine de her iş paketi
@@ -39,22 +39,34 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       programların C kütüphanesi `fs/system/libc.c` (printf, malloc...), `cc` ile derlenir; `x.c` yazınca derle+çalıştır
 - [x] Komut satırı: `help clear echo[>file] mem screen font uptime ls cat rm cp run ps kill fault`; yerleşik
       olmayan her sözcük program adıdır, sonuna `&` arka planda çalıştırır
-- [x] **USB klavye** (`kernel/usb.c`): PCI'da xHCI denetleyicisi, halkalar, port sıfırlama, cihaz adresleme, HID
-      "boot" klavye raporu → ortak Türkçe Q tablosu (`kernel/keymap.c`); kesme yerine her saat tikinde yoklama (K22)
+- [x] **USB klavye** (`kernel/usb.c`): xHCI denetleyicisi (`arch_xhci_base`: PC'de PCI taraması), halkalar, port
+      sıfırlama, cihaz adresleme, **tek seviye hub** (route string, transaction translator), HID "boot" klavye
+      raporu → ortak Türkçe Q tablosu (`kernel/keymap.c`); kesme yerine her saat tikinde yoklama (K22)
+- [x] **DOOM** (sanal makinede, 2026-12-17; `user/doom/`): id Software'in kaynağı (doomgeneric, GPL) bizim sistemde
+      bir program olarak çalışır. Bizim yazdıklarımız: `draw` (resim çizme), `file_size`/`file_read_at` (dosyayı
+      istenen yerden okuma), `key_event` (tuş basma/bırakma olayları; PS/2 ve USB) çağrıları, 32 MiB program sınırı,
+      `user/doom/port/` (DOOM'un C kütüphanesi + platform kodu). Oyun verisi `doom1.wad` (shareware, git'e girmez,
+      `make` indirip MD5'ini denetler). Sanal PC'de oynanır (`make run` → `doom`); sanal Pi'de demo oynar (seri portta
+      basma/bırakma yok). Gerçek Pi'de USB klavyeyle oynanabilir (birleştirildi 2026-12-24; denenmedi)
+- [x] **Kelime işlemci** (`word`, 2026-12-24; `user/word/`): A4 sayfa görünümü (96 dpi), kalın/eğik/altı çizili, 5 boy,
+      hizalama, seçim, pano, geri al/yinele, bul; dosya biçimi **RTF** (Microsoft Word de açar) ya da düz metin. Yeni
+      `read_key` çağrısı, ok/Home/End/Page/Delete tuşları (PS/2, USB, seri kaçış dizileri), USB'de tuş tekrarı.
+      Sanal PC ve sanal Pi'de çalışıyor; gerçek Pi'de denenmedi
 
 **Pi 4 taşıması** (K18-K21; kullanıcı tek seferde istedi, her paket ayrı commit, x86 `make test` hiç bozulmaz)
 - [x] A yorum düzeltmeleri · [x] 0 kararlar + `ARCH` altyapısı
 - [x] 1 aarch64 açılışı + PL011 UART · [x] 2 istisnalar, GIC-400, generic timer · [x] 3 mailbox → `boot_info`, HDMI ekran
 - [x] 4 MMU, heap, görevler · [x] 5 EL0 + `svc`, programlar, SD kart + FAT, UART klavye · [x] 6 UART zincirleme yükleyici
-- [x] 7 `cc` aarch64 arka ucu · [~] 8 **USB klavye**: xHCI + HID ortak kodda, x86 QEMU'da sınandı;
-      **Pi'de eksik**: BCM2711 PCIe denetleyicisi + VL805 firmware bildirimi (mailbox) — `arch/aarch64/pci.c` şimdilik
-      "cihaz yok" döner. Pi'de sıradaki iş bu (yalnızca gerçek donanımda sınanabilir; QEMU `raspi4b`'de PCIe yok)
+- [x] 7 `cc` aarch64 arka ucu · [x] 8 **USB klavye** (2026-12-24, gerçek Pi'de çalıştı): `arch/aarch64/pci.c` BCM2711
+      PCIe denetleyicisini kurar (bağlantı, pencereler, köprü), firmware'e VL805'in programını yükletir (mailbox);
+      Pi'nin soketleri kart üzerindeki bir hub'ın arkasında (klavye "port 1.1", düşük hız → hub'ın TT'si). PCIe yalnızca
+      firmware'in device tree'sinde (x0) `brcm,bcm2711-pcie` varsa kurulur (QEMU `raspi4b`'de yok, erişim abort verir)
 - [x] 9 **Gerçek Pi 4'te ilk açılış** (2026-12-12): firmware → çekirdek, komut satırı (seri), bellek, EMMC2 SD kart,
       programlar, OS içinde `cc` ile derleme, zincirleme yükleyici. Bulunan tek hata SD okuma CRC hatalarıydı: veri saati
       25 → 12,5 MHz, hatada kart durumu (CMD13) + 10 ms ara + yeniden deneme (`sd.c`, ölçümler yorumda)
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
-- [ ] Pi USB klavye (PCIe + VL805); Pi'de HDMI ekranı gözle doğrulamak
+- [ ] Gerçek Pi'de `word`'ü ve DOOM'u monitör + USB klavyeyle denemek; Pi'de HDMI ekranı gözle doğrulamak
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
 - [ ] `cc`: struct, switch, unsigned; tam ekran editör (ok tuşları, imleç konumlama)
 - [ ] FAT: alt dizinler ve uzun adlar (LFN); higher-half kernel, `syscall/sysret`
@@ -69,7 +81,7 @@ BIOS → Stage 1 (0x7C00, 512 B, real mode): diskten Stage 2'yi ve kernel'i okur
                (long mode): PAE + EFER.LME + CR0.PG → RDI = 0x9000 (boot_info) → jmp 0x100000
      → Kernel _start (entry.asm): .bss sıfırla, yığın kur → kernel_main:
          seri + ekran → arch_init (GDT/TSS, IDT, PIC/PIT, klavye) → pmm_init → arch_paging_init (CR3)
-         → heap_init → task_init → selftest → fs_init → sti → komut satırı (görev 0 "shell")
+         → heap_init → task_init → selftest → fs_init → sti → usb_init (task_sleep ile bekler) → komut satırı (görev 0 "shell")
 ```
 - **Pi 4:** GPU firmware'i (`start4.elf`) SD kartın ilk bölümünden `config.txt`'yi ve `kernel8.img`'i okur, çekirdeği
   `0x80000`'a koyup 4 çekirdeği EL2'de başlatır → `entry.S`: 1-3. çekirdekler uyur, EL2 → EL1, .bss, yığın →
@@ -107,9 +119,11 @@ Sanal (kernel'in sayfa tabloları, `arch/x86_64/paging.c`):
 | `0x1000 – RAM sonu` | 0 | tüm RAM birebir (sanal = fiziksel), izinler bölüme göre |
 | `0xFD000000…` | 0 | framebuffer, yazma birleştirmeli |
 | `0x40_0000_0000` (256 GiB) | 0 | heap (8 MiB) |
-| `0x80_0000_0000` (512 GiB) | 1 | **kullanıcı programı**: başlık + kod + veri + `.bss` (başlıktaki boyut kadar, ≤ 8 MiB); 1 GiB üstünde argüman (256 B) ve 64 KiB yığın — her programın kendi PML4[1]'i |
+| `0x80_0000_0000` (512 GiB) | 1 | **kullanıcı programı**: başlık + kod + veri + `.bss` (başlıktaki boyut kadar, ≤ 32 MiB); 1 GiB üstünde argüman (256 B) ve 64 KiB yığın — her programın kendi PML4[1]'i |
 Çekirdek yarısı (PML4[0]) tüm adres alanlarında ortaktır ama U=0 olduğu için programlara kapalıdır.
-USB denetleyicisinin yazmaçları (PCI BAR0) kullanılırken birebir ve önbelleksiz (`MAP_DEVICE`) eşlenir.
+USB denetleyicisinin yazmaçları (PCI BAR0) kullanılırken birebir ve önbelleksiz (`MAP_DEVICE`) eşlenir; denetleyicinin
+okuyup yazdığı halkalar `MAP_DMA` sayfalarda (Pi'de önbelleksiz: PCIe işlemcinin önbelleğini görmez; PC'de sıradan RAM).
+Pi'de VL805'in yazmaçları CPU `0x6_0000_0000` = PCIe `0xF8000000` penceresinde; PCIe `0`-4 GiB = RAM (DMA).
 
 Pi 4 (`arch/aarch64/paging.c`): aynı 4 seviye / 4 KiB yapı ve aynı sanal yerleşim (L0[1] = program, heap 256 GiB).
 Fiziksel: kernel `0x80000`, RAM firmware'in bildirdiği ilk bölge (~1 GiB altı, GPU payı hariç), çevre birimleri
@@ -133,18 +147,23 @@ kümesi ve boyutu 32 baytlık dizin girdisinde. Tür küme sayısıyla belirleni
 - Ad önce kullanıcı, sonra sistem bölümünde aranır. Linux aynı diskleri okuyabilir: `mdir -i user.img ::`,
   `mtype -i user.img ::test.c`, `fsck.fat -n user.img`.
 
-## Sistem çağrıları (`include/syscall.h`; x86: `int 0x80`, RAX = no, RDI/RSI/RDX = argümanlar; Pi: `svc #0`, X8 = no, X0-X2)
+## Sistem çağrıları (`include/syscall.h`; x86: `int 0x80`, RAX = no, RDI/RSI/RDX/R10 = argümanlar; Pi: `svc #0`, X8 = no, X0-X3)
 | No | Çağrı | Açıklama |
 |---|---|---|
 | 0-4 | `exit(kod)` `write(metin, n)` `sleep(ms)` `uptime()` `getpid()` | temel |
 | 5 | `read(tampon, boyut)` | klavyeden bir satır; yalnızca ön plan görevi okur, diğerleri bekler |
 | 6-7 | `spawn(ad, argüman)` `wait(no)` | çocuk görev başlat / çıkış kodunu bekle (bu sürede klavye çocukta) |
 | 8-10 | `file_read(ad, tampon, n)` `file_write(ad, veri, n)` `file_delete(ad)` | bütün dosya (8.3 ad) |
-Her kullanıcı adresi (programın kendi `U` sayfası mı?) denetlenir; tek çağrıda en çok 64 KiB.
+| 11 | `draw(pikseller, en, boy)` | 0xRRGGBB resmi ekrana sığan en büyük tam katla büyütüp ortaya çizer (DOOM için); boyut sınırı 256 KiB değil, ekran |
+| 12-13 | `file_size(ad)` `file_read_at(ad, tampon, n, konum)` | dosyayı istenen bayttan okur (DOOM'un 4 MiB'lık oyun dosyası parça parça); sonda 0 |
+| 14 | `key_event()` | sıradaki tuş olayı: `KEY_EVENT_PRESSED` (0x100) \| tuş numarası ("set 1"), yoksa 0; ilk çağrıda satır girişi kapanır |
+| 15 | `read_key(bekle)` | sıradaki tuş: karakter, Ctrl+harf (1-26) ya da `KEY_NAV_*` (oklar...; Shift/Ctrl bitleri); yankısız. İlk çağrıdan sonra Ctrl+C programı durdurmaz, tuş olarak gelir |
+Her kullanıcı adresi (programın kendi `U` sayfası mı?) denetlenir; tek çağrıda en çok 256 KiB (dosyalar bütün yazılır:
+DOOM'un en büyük kaydı 176 KiB).
 
 ## Programlar ve C derleyicisi
 Sistem bölümü: `hello` · `greet` (read) · `counter` (sleep, arka plan) · `spin` (kesintili zamanlayıcı) · `crash`
-(bellek koruması) · `minish` (spawn/wait) · `edit` (satır editörü: `p`, `i [n]`, `c n`, `d n`, `w`, `q`) · `cc` · `libc.c`.
+(bellek koruması) · `colors` (draw: renk geçişi + kayan kare) · `bigprog` (12 MiB program, `file_read_at`) · `doom` (`user/doom/README.md`) · `minish` (spawn/wait) · `word` (kelime işlemci; kılavuzu `word guide.rtf`) · `edit` (satır editörü: `p`, `i [n]`, `c n`, `d n`, `w`, `q`) · `cc` · `libc.c`.
 **`cc`** (`user/cc.c`, chibicc'nin aşamaları): sözcükleyici → tipli AST → yığın makinesi tarzı makine kodu (her ifade
 RAX / X0'da, ikili işleçte sağ taraf yığına) → bağlama (çağrı ve adres düzeltmeleri). Assembler yok, komutlar bayt bayt.
 Yalnızca kod üretimi işlemciye bağlı: `cc.c` ne yapılacağını söyler (it, yükle, karşılaştır, atla), arka uç nasıl
@@ -173,7 +192,7 @@ arch/x86_64/  x86_64.h        iç başlık: struct regs, seçiciler, in/out, MSR
               switch.asm      bağlam değişimi, halka 3   cpu.c       arch_init, kesme bayrağı, yığın hazırlığı
               paging.c        sayfa tabloları, NX, PAT   ata.c       ATA PIO okuma/yazma, iki disk
               serial.c        COM1                       keyboard.c  PS/2 IRQ, değiştirici tuşlar
-              pci.c           PCI yapılandırma alanı (0xCF8/0xCFC)
+              pci.c           PCI taraması: xHCI denetleyicisini bulur (0xCF8/0xCFC)
 arch/aarch64/ aarch64.h       iç başlık: struct regs, MMIO, sistem yazmaçları
               entry.S         _start, çekirdek park, EL2→EL1   linker.ld  0x80000
               vectors.S       istisna vektör tablosu     exception.c istisna raporu, svc, dağıtıcı
@@ -181,7 +200,7 @@ arch/aarch64/ aarch64.h       iç başlık: struct regs, MMIO, sistem yazmaçlar
               switch.S        bağlam değişimi, EL0'a geçiş  paging.c  çeviri tabloları, MAIR
               boot.c          boot_info'yu doldurur      mailbox.c   GPU firmware'i ile konuşma
               serial.c        PL011 UART (çıkış + klavye)   sd.c     SDHCI SD kart sürücüsü
-              pci.c           şimdilik "cihaz yok" (PCIe yok)  config.txt  firmware ayarları
+              pci.c           PCIe denetleyicisi + VL805 (USB)  config.txt  firmware ayarları
               loader/         loader.S (UART zincirleme yükleyici), send-kernel.sh (PC tarafı)
 arch/<arch>/  arch.mk, run.sh mimarinin derleme kuralları ve QEMU testi
 kernel/include/arch.h         ortak kodun mimariden istediği her şey (+ kernel_* geri çağrıları)
@@ -196,7 +215,10 @@ kernel/  main.c     açılış sırası          pmm.c      bitmap sayfa ayırı
 kernel/lib/   string.c, utf8.c, kprintf.c (libc yerine)
 user/         ulib.h/.c (sistem çağrıları, _start, print, mem*/str*), user.ld, programlar (*.c), cc.c (derleyici),
               cc-x86_64.c / cc-aarch64.c (derleyicinin arka uçları, cc.c içine #include edilir)
-fs/system/    sistem bölümüne konan dosyalar (libc.c, readme.txt)   fs/user/  kullanıcı diskinin ilk içeriği
+user/word/    kelime işlemci: word.c (tuşlar, komutlar), doc.c (metin, seçim, geri alma), view.c (satır/sayfa düzeni,
+              çizim), font.c (5 boy Terminus), rtf.c (RTF/metin okuma-yazma), word.h (hücre biçimi, ortak bildirimler)
+user/doom/    DOOM (doomgeneric, GPL, bizim değil) + port/ (bizim: libc.c, include/, doomgeneric_os.c); doom1.wad indirilir
+fs/system/    sistem bölümüne konan dosyalar (libc.c, readme.txt, guide.rtf)   fs/user/  kullanıcı diskinin ilk içeriği
 tests/        cc_test.c (derleyici testi), run_cc_test.sh, host/ (derleyiciyi Linux'ta çalıştıran yardımcılar)
 Os_docs/      planlama belgeleri ve referans uygulama (salt okunur kaynak)
 build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4.png · aarch64: kernel8.img, loader.img,
@@ -231,10 +253,23 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   tuşlar bilerek atılır (8042 tamponu boşaltılır). Üç kaynak: PS/2 (x86), USB (xHCI, ortak kod; tuş konumları PS/2
   "set 1" numarasına çevrilir, düzen `keymap.c`'de ortak), seri port (Pi: terminal UTF-8 gönderir, düzen terminalde).
   Bir tuş görevi değiştirebilir (Ctrl+C programı durdurur): bu yüzden EOI / sonraki USB rapor isteği tuştan **önce**.
+  Oyunlar için ikinci yol: sürücüler her basma/bırakmayı `kernel_key_event` ile bildirir; ön plandaki program
+  `key_event` çağrısını bir kez kullanınca tuşlar satır tamponu yerine olay kuyruğuna gider (Ctrl+C yine durdurur).
+  Ok tuşları "set 1"de 0xE0 + tuş takımı 8/4/6/2 kodlarıdır, bu numaralarla gelir.
+  Üçüncü yol tam ekran programlar için: `read_key` satır tamponundan tek tuş verir (düzen çekirdekte kalır, seri port da
+  çalışır). Seri portta tek başına Esc, kaçış dizisinin başı sanılır: Esc için iki kez basılır.
+- **`word`:** belge tek dizi; hücre = karakter + biçim bitleri, hizalama paragraf işaretinin (`\n`) hücresinde. Her
+  tuşta tüm belge yeniden dizilir ve ekran baştan çizilir (`draw`). Geri alma = belgenin tam kopyaları (64). Kalın ve
+  eğik, normal harften çizerken üretilir. Boylar Courier New ile aynı genişlikte (10-20 pt): satırlar Word'de de aynı
+  yerden bölünür. Ctrl+I yok (seri portta Tab ile aynı bayt): eğik = Ctrl+T.
+- **Ekran ve programlar:** `draw` programın resmini büyütüp ortaya çizer. Program biterken son resmi hâlâ ekrandaysa
+  (sonra yazı yazmadıysa) çekirdek konsolu temizler; yazdıysa o yazı (ör. DOOM'un hata mesajı) kalır.
 - **Disk:** birincil IDE kanalı, ana + yardımcı disk, PIO; dosya sistemi adımları arasında FLUSH CACHE bariyeri.
   `pc` makinesinde çalışır; `q35` AHCI kullandığı için orada iki bölüm de bağlanamaz, sistemin geri kalanı çalışır.
 - **Kullanıcı programları:** `.bss` dosyaya girmez; başlıktaki `memory_size` kadar sıfırlanmış sayfa eşlenir.
-  gcc ile derlenen programlarda heap yok (sabit diziler); `cc` ile derlenenlerde libc'nin 256 KiB'lık `malloc`'u var.
+  gcc ile derlenen programlarda heap yok (sabit diziler); `cc` ile derlenenlerde libc'nin 256 KiB'lık `malloc`'u var;
+  DOOM'un kendi kütüphanesinde 16 MiB'lık `.bss` alanında ilk-uyan `malloc` var. Programlarda float yok
+  (`-mgeneral-regs-only`): DOOM'un 4 dosyasındaki float kullanımı `OS port:` yorumuyla değiştirildi.
 - Fontlar derlemede `/usr/share/consolefonts`'tan açılıp `.incbin` ile gömülür.
 - Test: QEMU başsız, seri port logu + `screendump`; GDB + QEMU gdbstub (`hbreak` kullan).
 - **Pi farkları:** istisnalar VBAR_EL1 tablosundan, sistem çağrısı `svc` (ESR EC 0x15), kesmeler GIC-400 üzerinden
@@ -245,9 +280,11 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   gerçek tuşlar gönderir; QEMU'yu iki kez başlatır: 1 klavye · 2 font + kaydırma · 3 programlar, arka plan, bellek
   koruması · 4 `read`, Ctrl+C, `minish` (spawn/wait) · 5 dosya komutları, **editörle C yazıp OS içinde derleme ve
   çalıştırma** · 6 ana makinede `fsck.fat` + `mtype`, yeniden açılışta derlenmiş programın kalıcılığı · 7 çekirdek
-  istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off -device qemu-xhci -device usb-kbd`).
+  istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off`, `qemu-xhci`, klavye bir `usb-hub`'ın 2. portunda).
+  5b `word` (biçim, kopyala/yapıştır, geri al, bul; kayıt `cat` ile denetlenir), 6b2 USB klavyeyle `word` + tuş tekrarı.
+  6c DOOM (USB klavyeyle menüden çıkış). 3. adımda `colors` (draw) ve `bigprog` (32 MiB sınırı, `file_read_at`).
   aarch64 (`raspi4b`): tuşlar seri porttan; 1 klavye · 2 font · 3 programlar · 4 read/Ctrl+C/minish · 5 dosyalar, editör,
-  `cc` ve OS içinde `cc_test.c` · 6 fsck + yeniden açılış · 7 istisna · 8 zincirleme yükleyiciyle açılış.
+  `cc` ve OS içinde `cc_test.c` · 6 fsck + yeniden açılış · 6c DOOM (demo, Ctrl+C) · 7 istisna · 8 zincirleme yükleyici.
   `build/<arch>/screen*.png`'yi **açıp bak**. `run.sh`'deki `type_text` metni Türkçe Q'ya göre fiziksel
   tuşlara çevirir (ör. `semicolon` = ş, `i` = ı, `apostrophe` = i, `alt_r-7` = {, `shift-backslash` = ;).
 
@@ -284,10 +321,11 @@ Claude yalnızca `build/` altında dosya üretir; SD karta **kullanıcı** yazar
    RX'i, pin 10 = GPIO15 (RX) → dönüştürücünün TX'i. Terminal: 115200 baud, 8N1, akış denetimi yok
    (`picocom -b 115200 /dev/ttyUSB0`, Windows'ta PuTTY). WSL2'de USB aygıtı için `usbipd-win` gerekir
    (`usbipd attach --wsl --busid ...`).
-3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye = seri terminal (USB klavye Pi'de henüz yok).
+3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye: Pi'ye takılı USB klavye ya da seri terminal.
 4. Hızlı deneme döngüsü: `config.txt`'de `kernel=loader.img` satırını aç; Pi açılınca "loader: ready" der;
    PC'de `make ARCH=aarch64 send DEV=/dev/ttyUSB0` yeni çekirdeği gönderir (terminal programı o sırada kapalı olmalı).
-   Kullanıcının kartında bu satır kapalı: kart düzeltilmiş `kernel8.img` ile tek başına açılır (Windows'ta dosya kopyalanarak güncellendi).
+   Kullanıcının kartında bu satır kapalı: kart 2026-12-24'te balenaEtcher ile tam imajla yazıldı (Imager bu okuyucuyla
+   yazamadı; `\\wsl.localhost` yolundan da okuyamadı: imajı önce Masaüstüne kopyala).
 5. Kullanıcının düzeni: kart Windows'ta USB okuyucuyla yazıldı; USB-TTL (CH343) Windows'ta **COM9**. usbipd kurulu
    değil: Claude COM9'u WSL'den `powershell.exe` + `System.IO.Ports.SerialPort` ile okur/yazar ve çekirdeği aynı
    protokolle (`send-kernel.sh` biçimi) gönderir. Güç: telefon şarjı (firmware gerilim düşüşü bildirmedi).

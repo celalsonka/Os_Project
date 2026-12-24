@@ -15,6 +15,43 @@ Biçim:
 - Açık kalan: ...
 ```
 
+## 2026-12-24 — Kelime işlemci `word`  (bu commit)
+- Yapılan: `user/word/` (6 dosya): A4 sayfa görünümü, biçimlendirme, seçim, pano, geri al/yinele, bul, RTF ve düz
+  metin. Çekirdek: `read_key` (15), ok/Home/End/Page/Delete tuşları (PS/2, USB, seri kaçış dizileri), USB tuş tekrarı.
+- Doğrulama: `make test` iki mimaride (5b, x86'da ayrıca USB klavyeyle 6b2). Ana makinede ASan ile rastgele işlem, RTF
+  gidiş-dönüş ve 20.000 bozuk RTF denemesi (kalıcı test değil). Kaydedilen RTF'i .NET RichTextBox doğru okudu.
+- Öğrenilen / dikkat: Terminus'un 28'lik "kalın" fontu normaliyle aynı çizgi kalınlığında → kalın, 1 piksel kaydırıp iki
+  kez çizilerek üretiliyor. Ctrl+I = Tab, Ctrl+H = Backspace, Ctrl+J/M = Enter: kısayol olamaz.
+- Açık kalan: gerçek Pi'de denenmedi; Microsoft Word'ün kendisinde açılmadı; resim, tablo, iki yana yaslama yok.
+
+## 2026-12-24 — Pi 4'te USB klavye: PCIe + VL805, DMA belleği, hub  (2976874 + bu commit)
+- Yapılan: `arch/aarch64/pci.c` (BCM2711 PCIe: sıfırlama, bağlantı, giriş/çıkış pencereleri, bus 1'e köprü; mailbox ile
+  VL805 programı); `arch.h`: `arch_pci_*` → `arch_xhci_base`, `MAP_DMA`, `arch_dma_barrier`; `usb.c`: tek seviye hub
+  (route string, TT), aygıt başına kontrol halkası, tam hızda ep0 paket boyu; `usb_init` artık kesmeler açıldıktan sonra.
+  PCIe yalnızca device tree'de `brcm,bcm2711-pcie` varsa (yükleyici x0'ı artık çekirdeğe aktarıyor).
+- Doğrulama: `make test` iki mimaride (x86 6b: klavye QEMU `usb-hub` arkasında). **Gerçek Pi 4**: PCIe bağlantısı,
+  xHCI 1.0, kart üzerindeki 4 portlu hub, düşük hızlı klavye "port 1.1"; PuTTY'de Türkçe harfler, Caps Lock, uptime doğru.
+- Dikkat: seri sessizliğin nedeni kablolardı (önce dönüştürücüyü/kabloları sına). Kart okuyucu Imager'la yazamadı; kart
+  FAT32'ye elle 6 açılış dosyası kopyalanarak açıldı (çekirdek FAT16 bulamayınca devam eder, `ls` çalışmaz).
+- Sonra kart balenaEtcher ile tam imajla (`sdcard.img`, temiz çekirdek) yazıldı: USB klavyeyle `ls` (iki FAT16 bölüm) ve
+  `hello` (kullanıcı modu) gerçek Pi'de çalıştı.
+- Açık kalan: VL805 firmware sürümü bildirimden sonra da 0 okunuyor (klavye yine çalışıyor); HDMI gözle görülmedi;
+  hub arkasında hub aranmaz.
+
+## 2026-12-17 — DOOM sanal makinede çalışıyor  (doom dalı)
+- Yapılan: yeni sistem çağrıları `draw` (11), `file_size`/`file_read_at` (12-13, 4. argüman R10/X3), `key_event` (14);
+  program sınırı 8 → 32 MiB; FAT okuma istenen bayttan; PS/2 ve USB sürücüleri basma/bırakma olayı verir (`tty.c`
+  olay kuyruğu). DOOM (doomgeneric, GPL) `user/doom/`'a kopyalandı, `port/` bizim: küçük libc + platform kodu.
+  Deneme programları `colors`, `bigprog`.
+- Doğrulama: `make test` iki mimaride (6c: sanal PC'de USB klavyeyle menüden çıkış, sanal Pi'de demo + Ctrl+C);
+  `-timedemo demo1` sanal PC'de (KVM) 1466 fps; elle: yürüme, ateş (mermi azalıyor), silah değiştirme.
+- Öğrenilen / dikkat: programlarda float yok → DOOM'un 4 dosyasında `OS port:` değişikliği; doomgeneric ayar
+  dosyası kaydetmeyi kendisi kapatmış; Makefile'da `:=` sırası (değişken kullanılmadan önce tanımlanmalı).
+- İnceleme (bağımsız gözden geçirme) düzeltmeleri: kullanıcı adres denetiminde `addr + len` taşması (eskiden beri
+  vardı; program çekirdeği çökertebiliyordu); çağrı sınırı 64 → 256 KiB (64 KiB'tan büyük kayıt yazılamıyor, DOOM
+  eski kaydı yine de siliyordu); libc'de `sscanf`, `malloc` taşması, `printf` eksi genişlik.
+- Açık kalan: gerçek Pi'de DOOM için Pi USB klavye (2026-12-24'te yapıldı, birleştirildi); ses yok.
+
 ## 2026-12-17 — Proje hafızası: geliştirme günlüğü + Stop hook
 - Yapılan: bu günlük; geçmiş commit'lerden geriye dönük girdiler; `.claude/settings.json` Stop hook'u
   (günlüğe girmemiş commit varsa oturum sonunda Claude'a hatırlatır); Graphify kod grafı (`pipx install graphifyy`, çıktı `graphify-out/`, eski `referans/` kodu `.graphifyignore` ile dışarıda).

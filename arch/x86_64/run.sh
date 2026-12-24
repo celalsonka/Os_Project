@@ -22,9 +22,11 @@ qemu_args() {
          -drive format=raw,if=ide,index=1,file="$1"
 }
 
-# Only a USB keyboard: an xHCI controller with a USB keyboard on it, and no PS/2 controller
+# Only a USB keyboard: an xHCI controller, a hub on its port 1 and a USB keyboard on the hub's
+# port 2 (as on the Pi 4, where every socket is behind a hub), and no PS/2 controller
 # (i8042=off), so every key must come through kernel/usb.c.
-USB_ONLY="-M pc,i8042=off -device qemu-xhci -device usb-kbd"
+USB_ONLY="-M pc,i8042=off -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1
+          -device usb-kbd,bus=xhci.0,port=1.2"
 
 if [ "${1:-}" != "--test" ]; then
     # USB=1 make run: type on the USB keyboard instead of the PS/2 one
@@ -129,10 +131,14 @@ echo "2 fonts and scrolling ok"
 # 3) Programs, tasks, memory protection. Task ids: 1 = idle, then in order.
 run "ls" "  readme.txt "
 run "hello" "Hello! I am a program running in user mode"
-run "counter &" "\\[3\\] counter running in the background"
-run "ps" "  3 .*counter"
+run "colors" "colors: drew 60 frames"           # Pixels through the draw system call
+screenshot draw
+run "bigprog" "bigprog: 12 MiB program; .* same as whole"   # Big program, file read from any offset
+run "counter &" "\\[5\\] counter running in the background"
+run "ps" "  5 .*counter"
 wait_for "counter: 5"
 run "crash" "Program fault: #PF Page fault.*address 0x100000"
+wait_for "crash: the kernel refused a bad address"
 wait_for "\\[crash\\] exit code 255"
 echo "3 programs, multitasking and memory protection ok"
 
@@ -174,6 +180,27 @@ run "30" "12 + 30 = 42"
 run "ls" "  copy.txt "
 echo "5 files, editor and C compiler ok"
 screenshot 2
+
+# 5b) The word processor: formatting, alignment, selection, copy/paste, undo, find, Turkish
+#     letters, all through the read_key system call. What it saved is checked with cat.
+type_text "word letter"; keys ret
+sleep 2
+keys ctrl-e ctrl-b ctrl-g
+type_text "Başlık"; keys ret
+keys ctrl-b ctrl-k ctrl-l
+type_text "ab "; keys ctrl-t; type_text "ğı"; keys ctrl-t
+keys shift-home ctrl-c end ret ctrl-v       # A second paragraph with the same text
+type_text " gone"; keys ctrl-z              # Undo takes back a word
+keys ctrl-f; type_text "BAş"; keys ret      # Selects "Baş" in the title
+keys ctrl-u
+sleep 1
+screenshot word
+keys ctrl-s; sleep 1
+keys ctrl-q
+run "cat letter.rtf" ".*qc .b.ul.fs25 Ba.u351?.ulnone l.u305?k.par"
+wait_for ".pard.ql .b0.fs20 ab .i .u287?.u305?.*par"
+wait_for ".i0 ab .i .u287?.u305?"
+echo "5b word processor ok"
 stop
 
 # 6) Persistence and file system integrity: checked on the host with the standard Linux
@@ -182,7 +209,7 @@ stop
 fsck.fat -n $DISK > /dev/null || { echo "FAILED: fsck.fat reports errors"; fsck.fat -n $DISK; exit 1; }
 mtype -i $DISK ::test.c | grep -q 'printf("sum=%d' || { echo "FAILED: test.c not readable on the host"; exit 1; }
 start 2 "$USB_ONLY"
-grep -aq "^USB: keyboard on port" "$SERIAL" || fail "no USB keyboard found"
+grep -aqE "^USB: keyboard on port [0-9]+\.2" "$SERIAL" || fail "no USB keyboard found behind the hub"
 run "ls" "  test "
 run "test" "sum=55"
 echo "6 persistence ok: the compiled program survives a reboot; fsck.fat finds no errors"
@@ -196,10 +223,37 @@ wait_for "\\[spin\\] exit code 255"
 echo "6b USB keyboard ok: Turkish Q, Shift, AltGr, Caps Lock and Ctrl+C through xHCI"
 screenshot 3
 
+# 6b2) The word processor from the USB keyboard: the saved document, arrow keys, and key repeat
+#      (a USB keyboard does not repeat a held key, the driver does). Saved as plain text.
+type_text "word letter.rtf"; keys ret
+sleep 2
+keys ctrl-end ret
+echo "sendkey x 1500" >&3; sleep 2          # Hold the key for 1.5 seconds
+keys left delete ctrl-home delete
+keys ctrl-w; type_text "letter.txt"; keys ret
+sleep 1
+keys ctrl-q
+run "cat letter.txt" "aşlık"
+wait_for "xxxxxxxx"
+echo "6b2 word processor ok: document kept, USB arrows and key repeat"
+
+# 6c) DOOM: a 17 MiB program of 80 files with its own C library, reading its 4 MiB game data
+#     with file_read_at, drawing frames (draw) and reading key presses and releases
+#     (key_event), here from the USB keyboard. Its menu is opened and the game quit with keys;
+#     the kernel then gives the screen back to the console, and the shell gets the keys again.
+run "doom" "I_InitGraphics: Auto-scaling"
+wait_for " adding doom1.wad"
+sleep 6                                     # The title screen, then the first demo
+screenshot doom
+keys esc; sleep 1; keys up; sleep 1; keys ret; sleep 1; keys y   # Menu > Quit Game > yes
+sleep 5                                     # DOOM waits 3 s after "yes" (its quit sound)
+run "echo doom done" "doom done"
+echo "6c DOOM ok: game data loaded, frames drawn, quit through its menu with key events"
+
 # 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)
 run "fault" "EXCEPTION: #PF Page fault.*address 0x0"
 wait_for "PANIC: CPU exception in the kernel"
 echo "7 exception handler ok"
 screenshot 4
 stop
-echo "PASSED. Screenshots: $BUILD/screen1..4.png"
+echo "PASSED. Screenshots: $BUILD/screen1..4.png, screendraw.png, screenword.png, screendoom.png"

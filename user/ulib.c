@@ -12,6 +12,14 @@ void _start(const char *arg)
     exit(main(arg));
 }
 
+/* A function rather than inline in ulib.h, so that it matches the declaration in the C
+ * library's stdlib.h (DOOM, user/doom/port). */
+void exit(int code)
+{
+    syscall3(SYS_EXIT, code, 0, 0);
+    __builtin_unreachable();
+}
+
 size_t strlen(const char *s)
 {
     size_t n = 0;

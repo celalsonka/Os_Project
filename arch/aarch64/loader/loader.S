@@ -10,7 +10,8 @@
  *        "BOOT"  size (4 bytes, little-endian)  the kernel image  checksum (4 bytes)
  *      checksum = the sum of all image bytes, modulo 2^32,
  *   3. stores the image at 0x80000, answers "loader: OK" (or an error, then waits again) and
- *      jumps to it, in the state the firmware left: EL2, MMU off, x0 = 0.
+ *      jumps to it, in the state the firmware left: EL2, MMU off, x0 = the address of the
+ *      device tree (the firmware's description of the board).
  * Written in assembly so that it needs nothing from the kernel; the UART set-up is the same as
  * in serial.c. The kernel itself is unchanged: it cannot tell who loaded it.
  * Sources: as serial.c (PL011 TRM, BCM2711 datasheet); ARM ARM C6 (A64 instructions).
@@ -42,6 +43,7 @@
 .section .text
 .global _start
 _start:
+    mov x25, x0                         // The device tree address, for the kernel (step 3)
     mrs x0, mpidr_el1
     and x0, x0, #MPIDR_CORE_MASK
     cbnz x0, park
@@ -114,7 +116,7 @@ wait:
     ic iallu                            // The kernel's code went through the data path
     dsb sy
     isb
-    mov x0, #0
+    mov x0, x25
     ldr x1, =KERNEL_ADDRESS
     br x1
 

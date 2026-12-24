@@ -43,6 +43,14 @@ void arch_wait_for_interrupt(void)
     arch_enable_interrupts();
 }
 
+/* "dsb sy": every earlier memory access has completed for every observer in the system, the
+ * PCIe bus included, before any later one starts. (gcc's fences use "dmb ish", which orders
+ * accesses only as the other cores see them.) */
+void arch_dma_barrier(void)
+{
+    __asm__ volatile("dsb sy" : : : "memory");
+}
+
 /* Top of the current task's kernel stack: switch.S puts SP_EL1 here before entering EL0. */
 uint64_t kernel_stack_top;
 

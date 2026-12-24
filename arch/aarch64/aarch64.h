@@ -10,6 +10,7 @@
 #ifndef ARCH_AARCH64_H
 #define ARCH_AARCH64_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "boot_info.h"
@@ -54,9 +55,20 @@ static inline uint64_t dcache_line(void)
     return 4ULL << ((read_sysreg(ctr_el0) >> 16) & 0xF);
 }
 
+/* Time limits use the generic timer's counter (CNTPCT_EL0, CNTFRQ_EL0 ticks per second):
+ * deadline(ms) is the counter value ms milliseconds from now. */
+static inline uint64_t deadline(uint32_t ms)
+{
+    return read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) * ms / 1000;
+}
+
+static inline bool past(uint64_t when) { return read_sysreg(cntpct_el0) >= when; }
+
+extern bool board_has_pcie;                 /* boot.c: from the firmware's device tree */
 void exception_init(void);
 void mailbox_boot_info(struct boot_info *bi, struct mem_region *region);
 uint32_t mailbox_clock_rate(uint32_t clock_id);
+bool mailbox_notify_xhci_reset(uint32_t pci_address);
 void gic_init(void);
 void timer_init(void);
 void irq_handle(void);

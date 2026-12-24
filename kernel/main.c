@@ -5,7 +5,7 @@
  *   serial port, screen      -> so that errors can be seen
  *   GDT/IDT/PIC (arch_init)  -> CPU exceptions are reported from now on
  *   PMM -> paging -> heap -> tasks (each one builds on the previous)
- *   self-tests, disks, USB keyboard, enable interrupts -> command line (the "shell" task)
+ *   self-tests, disks, enable interrupts, USB keyboard -> command line (the "shell" task)
  */
 #include <stddef.h>
 
@@ -77,8 +77,8 @@ void kernel_main(struct boot_info *bi)
     kprintf("Memory: %lu MiB free; interrupts, paging, heap and tasks ready\n",
             pmm_free_pages() * PAGE_SIZE / (1024 * 1024));
     fs_init();
-    usb_init();
     arch_enable_interrupts();
+    usb_init();                         /* Needs the timer: it waits for USB devices */
     kprintf("Kernel ready.\n");
     shell_run(bi);
 }

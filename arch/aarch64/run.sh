@@ -115,10 +115,14 @@ echo "2 fonts and scrolling ok"
 # 3) Programs (built with the cross compiler), tasks, memory protection
 run "ls" "  readme.txt "
 run "hello" "Hello! I am a program running in user mode"
-run "counter &" "\\[3\\] counter running in the background"
-run "ps" "  3 .*counter"
+run "colors" "colors: drew 60 frames"           # Pixels through the draw system call
+screenshot draw
+run "bigprog" "bigprog: 12 MiB program; .* same as whole"   # Big program, file read from any offset
+run "counter &" "\\[5\\] counter running in the background"
+run "ps" "  5 .*counter"
 wait_for "counter: 5"
 run "crash" "Program fault: Data abort.*address 0x100000"
+wait_for "crash: the kernel refused a bad address"
 wait_for "\\[crash\\] exit code 255"
 echo "3 programs, multitasking and memory protection ok"
 
@@ -160,6 +164,26 @@ run "cc_test.c" "cc_test: 37/37 passed"
 run "ls" "  copy.txt "
 echo "5 files, editor and C compiler ok"
 screenshot 2
+
+# 5b) The word processor. Ctrl + letter is a single byte (Ctrl+A = 1), arrows and other keys are
+#     escape sequences (serial.c). What it saved is checked with cat.
+type_text "word letter"; printf '\r' >&4
+sleep 3
+printf '\x05\x02\x07' >&4                    # Ctrl+E centre, Ctrl+B bold, Ctrl+G bigger
+type_text "Başlık"
+printf '\r\x02\x0b\x0c' >&4                  # Enter, bold off, Ctrl+K smaller, Ctrl+L left
+type_text "ab "; printf '\x14' >&4; type_text "ğı"; printf '\x14' >&4     # Ctrl+T italic
+printf '\e[1;2H\x03\e[F\r\x16' >&4          # Shift+Home, copy, End, Enter, paste
+type_text " gone"; printf '\x1a' >&4         # Undo takes back a word
+printf '\x06' >&4; type_text "BAş"; printf '\r\x15' >&4   # Find "Baş", Ctrl+U underline
+sleep 2
+screenshot word
+printf '\x13' >&4; sleep 1                   # Ctrl+S, Ctrl+Q
+printf '\x11' >&4
+run "cat letter.rtf" ".*qc .b.ul.fs25 Ba.u351?.ulnone l.u305?k.par"
+wait_for ".pard.ql .b0.fs20 ab .i .u287?.u305?.*par"
+wait_for ".i0 ab .i .u287?.u305?"
+echo "5b word processor ok"
 stop
 
 # 6) Persistence and file system integrity: the user partition is checked on the host
@@ -171,6 +195,20 @@ start 2
 run "cat copy.txt" "note"
 run "test" "sum=55"
 echo "6 persistence ok: the compiled program survives a reboot; fsck.fat finds no errors"
+
+# 6c) DOOM: a 17 MiB program of 80 files with its own C library, reading its 4 MiB game data
+#     with file_read_at and drawing frames (draw). The serial port gives characters, not key
+#     presses and releases, so here DOOM only plays its demo; Ctrl+C ends it.
+type_text "doom"
+printf '\r' >&4
+wait_for "I_InitGraphics: Auto-scaling" 120
+wait_for " adding doom1.wad"
+sleep 10                                    # The title screen, then the first demo
+screenshot doom
+printf '\x03' >&4
+wait_for "\\[doom\\] exit code 255"
+run "echo doom done" "doom done"
+echo "6c DOOM ok: game data loaded, frames drawn, stopped with Ctrl+C"
 
 # 7) Kernel exception: reading address 0 -> register dump and panic (the system halts)
 run "fault" "EXCEPTION: Data abort.*address 0x0"
@@ -187,4 +225,4 @@ wait_for "Kernel ready" 90
 run "hello" "Hello! I am a program running in user mode"
 echo "8 UART chain loader ok"
 stop
-echo "PASSED. Screenshots: $BUILD/screen1..3.png"
+echo "PASSED. Screenshots: $BUILD/screen1..3.png, screendraw.png, screenword.png, screendoom.png"

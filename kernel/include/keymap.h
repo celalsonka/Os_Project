@@ -20,7 +20,8 @@ enum key_modifiers {
 };
 
 /* The Unicode character of a key press, a control character for Ctrl+letter (Ctrl+C = 3),
- * or 0 if the key gives no character. */
+ * a KEY_NAV_* number (syscall.h) for the arrows, Home, End, Page Up/Down and Delete, or 0 if
+ * the key gives nothing. */
 uint32_t keymap_char(uint8_t key, int mods);
 
 #endif
