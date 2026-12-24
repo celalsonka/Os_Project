@@ -139,6 +139,15 @@ gdb build/x86_64/kernel.elf
   ana makinede yalnızca `aarch64-linux-gnu-objdump -D -b binary -m aarch64` ile incelenir, asıl test OS içinde.
 - Gerçek Pi'de ilk açılışta bakılacaklar (QEMU firmware'i çalıştırmadığı için sınanmadı): `config.txt`, GIC'in
   firmware tarafından açık bırakılması (`enable_gic`), UART saati (`init_uart_clock`), EMMC2, dtb dosya adı.
+- **Gerçek Pi'de seri port tamamen sessiz** (2026-12-24, 0 bayt, güç verince bile): neden USB-TTL kablolarıydı.
+  Önce kanıt: yeşil ışık tek sefer yanıp sönüp kalıyorsa firmware çekirdeği başlatmış demektir (hata deseni sürekli
+  tekrarlar). Bağlantı: dönüştürücünün GND → pin 6, RXD → pin 8 (TX), TXD → pin 10 (RX); VCC/5V/RTS/CTS boş.
+  Şüphede dönüştürücünün TX'ini RX'ine bağlayıp gönderilen yazının geri geldiğine bak.
+- **QEMU `raspi4b`'de PCIe yok:** `0xFD500000`'a erişim "external abort" (ESR 0x96000010). PCIe kodu yalnızca firmware'in
+  device tree'si (x0) `brcm,bcm2711-pcie` içeriyorsa çalışır; QEMU -dtb verilse de bu düğümü siler.
+- **Kart okuyucu Imager ile yazamadı** ("Error writing", sonra kart bölümsüz/"No Media"); Windows dosya kopyalaması
+  çalıştı. Geçici çözüm: kartın FAT32 bölümüne 6 açılış dosyası (`start4.elf fixup4.dat *.dtb config.txt kernel8.img
+  loader.img`); çekirdek açılır ama FAT16 bölümleri olmadığından dosya komutları/programlar çalışmaz.
 
 ## 9. Hata raporu biçimi (kullanıcıya)
 **Belirti** (ne gördün; log/ekran) → **Neden** (kanıtla: hangi komutun çıktısı) → **Düzeltme** (hangi dosya, hangi satır, neden) → **Doğrulama** (hangi test geçti). Kanıtsız "şu olabilir" ile kod değiştirme.

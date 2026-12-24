@@ -15,6 +15,18 @@ Biçim:
 - Açık kalan: ...
 ```
 
+## 2026-12-24 — Pi 4'te USB klavye: PCIe + VL805, DMA belleği, hub  (2976874 + bu commit)
+- Yapılan: `arch/aarch64/pci.c` (BCM2711 PCIe: sıfırlama, bağlantı, giriş/çıkış pencereleri, bus 1'e köprü; mailbox ile
+  VL805 programı); `arch.h`: `arch_pci_*` → `arch_xhci_base`, `MAP_DMA`, `arch_dma_barrier`; `usb.c`: tek seviye hub
+  (route string, TT), aygıt başına kontrol halkası, tam hızda ep0 paket boyu; `usb_init` artık kesmeler açıldıktan sonra.
+  PCIe yalnızca device tree'de `brcm,bcm2711-pcie` varsa (yükleyici x0'ı artık çekirdeğe aktarıyor).
+- Doğrulama: `make test` iki mimaride (x86 6b: klavye QEMU `usb-hub` arkasında). **Gerçek Pi 4**: PCIe bağlantısı,
+  xHCI 1.0, kart üzerindeki 4 portlu hub, düşük hızlı klavye "port 1.1"; PuTTY'de Türkçe harfler, Caps Lock, uptime doğru.
+- Dikkat: seri sessizliğin nedeni kablolardı (önce dönüştürücüyü/kabloları sına). Kart okuyucu Imager'la yazamadı; kart
+  FAT32'ye elle 6 açılış dosyası kopyalanarak açıldı (çekirdek FAT16 bulamayınca devam eder, `ls` çalışmaz).
+- Açık kalan: VL805 firmware sürümü bildirimden sonra da 0 okunuyor (klavye yine çalışıyor); HDMI gözle görülmedi;
+  kart tam imajla yazılmadı; hub arkasında hub aranmaz.
+
 ## 2026-12-17 — Proje hafızası: geliştirme günlüğü + Stop hook
 - Yapılan: bu günlük; geçmiş commit'lerden geriye dönük girdiler; `.claude/settings.json` Stop hook'u
   (günlüğe girmemiş commit varsa oturum sonunda Claude'a hatırlatır); Graphify kod grafı (`pipx install graphifyy`, çıktı `graphify-out/`, eski `referans/` kodu `.graphifyignore` ile dışarıda).

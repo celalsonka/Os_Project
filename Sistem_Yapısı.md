@@ -9,7 +9,7 @@ firmware'i ile açılır; yükleyici, kernel ve kernel'in kütüphanesi tamamen 
 | Platform | Mimari | Durum |
 |---|---|---|
 | **PC / QEMU** | x86_64, eski BIOS (QEMU'nun SeaBIOS'u, makine `pc`) | Aktif, **referans platform** (K18) |
-| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | QEMU `raspi4b`'de ve **gerçek Pi 4'te** çalışıyor (2026-12-12; HDMI ekran ve USB klavye gerçek Pi'de henüz yok/görülmedi) |
+| **Raspberry Pi 4 Model B** | aarch64 (BCM2711, Cortex-A72), Pi GPU firmware'i (K19) | QEMU `raspi4b`'de ve **gerçek Pi 4'te** çalışıyor (2026-12-12; USB klavye 2026-12-24'te gerçek Pi'de çalıştı; HDMI ekran gözle görülmedi) |
 
 ## Durum
 Aşamalara esnek bakılıyor: kullanıcı birkaç aşamayı tek seferde isteyebilir. Yine de her iş paketi
@@ -39,22 +39,24 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       programların C kütüphanesi `fs/system/libc.c` (printf, malloc...), `cc` ile derlenir; `x.c` yazınca derle+çalıştır
 - [x] Komut satırı: `help clear echo[>file] mem screen font uptime ls cat rm cp run ps kill fault`; yerleşik
       olmayan her sözcük program adıdır, sonuna `&` arka planda çalıştırır
-- [x] **USB klavye** (`kernel/usb.c`): PCI'da xHCI denetleyicisi, halkalar, port sıfırlama, cihaz adresleme, HID
-      "boot" klavye raporu → ortak Türkçe Q tablosu (`kernel/keymap.c`); kesme yerine her saat tikinde yoklama (K22)
+- [x] **USB klavye** (`kernel/usb.c`): xHCI denetleyicisi (`arch_xhci_base`: PC'de PCI taraması), halkalar, port
+      sıfırlama, cihaz adresleme, **tek seviye hub** (route string, transaction translator), HID "boot" klavye
+      raporu → ortak Türkçe Q tablosu (`kernel/keymap.c`); kesme yerine her saat tikinde yoklama (K22)
 
 **Pi 4 taşıması** (K18-K21; kullanıcı tek seferde istedi, her paket ayrı commit, x86 `make test` hiç bozulmaz)
 - [x] A yorum düzeltmeleri · [x] 0 kararlar + `ARCH` altyapısı
 - [x] 1 aarch64 açılışı + PL011 UART · [x] 2 istisnalar, GIC-400, generic timer · [x] 3 mailbox → `boot_info`, HDMI ekran
 - [x] 4 MMU, heap, görevler · [x] 5 EL0 + `svc`, programlar, SD kart + FAT, UART klavye · [x] 6 UART zincirleme yükleyici
-- [x] 7 `cc` aarch64 arka ucu · [~] 8 **USB klavye**: xHCI + HID ortak kodda, x86 QEMU'da sınandı;
-      **Pi'de eksik**: BCM2711 PCIe denetleyicisi + VL805 firmware bildirimi (mailbox) — `arch/aarch64/pci.c` şimdilik
-      "cihaz yok" döner. Pi'de sıradaki iş bu (yalnızca gerçek donanımda sınanabilir; QEMU `raspi4b`'de PCIe yok)
+- [x] 7 `cc` aarch64 arka ucu · [x] 8 **USB klavye** (2026-12-24, gerçek Pi'de çalıştı): `arch/aarch64/pci.c` BCM2711
+      PCIe denetleyicisini kurar (bağlantı, pencereler, köprü), firmware'e VL805'in programını yükletir (mailbox);
+      Pi'nin soketleri kart üzerindeki bir hub'ın arkasında (klavye "port 1.1", düşük hız → hub'ın TT'si). PCIe yalnızca
+      firmware'in device tree'sinde (x0) `brcm,bcm2711-pcie` varsa kurulur (QEMU `raspi4b`'de yok, erişim abort verir)
 - [x] 9 **Gerçek Pi 4'te ilk açılış** (2026-12-12): firmware → çekirdek, komut satırı (seri), bellek, EMMC2 SD kart,
       programlar, OS içinde `cc` ile derleme, zincirleme yükleyici. Bulunan tek hata SD okuma CRC hatalarıydı: veri saati
       25 → 12,5 MHz, hatada kart durumu (CMD13) + 10 ms ara + yeniden deneme (`sd.c`, ölçümler yorumda)
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
-- [ ] Pi USB klavye (PCIe + VL805); Pi'de HDMI ekranı gözle doğrulamak
+- [ ] Pi'de HDMI ekranı gözle doğrulamak; kartı tam imajla (`sdcard.img`) yeniden yazmak
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
 - [ ] `cc`: struct, switch, unsigned; tam ekran editör (ok tuşları, imleç konumlama)
 - [ ] FAT: alt dizinler ve uzun adlar (LFN); higher-half kernel, `syscall/sysret`
@@ -69,7 +71,7 @@ BIOS → Stage 1 (0x7C00, 512 B, real mode): diskten Stage 2'yi ve kernel'i okur
                (long mode): PAE + EFER.LME + CR0.PG → RDI = 0x9000 (boot_info) → jmp 0x100000
      → Kernel _start (entry.asm): .bss sıfırla, yığın kur → kernel_main:
          seri + ekran → arch_init (GDT/TSS, IDT, PIC/PIT, klavye) → pmm_init → arch_paging_init (CR3)
-         → heap_init → task_init → selftest → fs_init → sti → komut satırı (görev 0 "shell")
+         → heap_init → task_init → selftest → fs_init → sti → usb_init (task_sleep ile bekler) → komut satırı (görev 0 "shell")
 ```
 - **Pi 4:** GPU firmware'i (`start4.elf`) SD kartın ilk bölümünden `config.txt`'yi ve `kernel8.img`'i okur, çekirdeği
   `0x80000`'a koyup 4 çekirdeği EL2'de başlatır → `entry.S`: 1-3. çekirdekler uyur, EL2 → EL1, .bss, yığın →
@@ -109,7 +111,9 @@ Sanal (kernel'in sayfa tabloları, `arch/x86_64/paging.c`):
 | `0x40_0000_0000` (256 GiB) | 0 | heap (8 MiB) |
 | `0x80_0000_0000` (512 GiB) | 1 | **kullanıcı programı**: başlık + kod + veri + `.bss` (başlıktaki boyut kadar, ≤ 8 MiB); 1 GiB üstünde argüman (256 B) ve 64 KiB yığın — her programın kendi PML4[1]'i |
 Çekirdek yarısı (PML4[0]) tüm adres alanlarında ortaktır ama U=0 olduğu için programlara kapalıdır.
-USB denetleyicisinin yazmaçları (PCI BAR0) kullanılırken birebir ve önbelleksiz (`MAP_DEVICE`) eşlenir.
+USB denetleyicisinin yazmaçları (PCI BAR0) kullanılırken birebir ve önbelleksiz (`MAP_DEVICE`) eşlenir; denetleyicinin
+okuyup yazdığı halkalar `MAP_DMA` sayfalarda (Pi'de önbelleksiz: PCIe işlemcinin önbelleğini görmez; PC'de sıradan RAM).
+Pi'de VL805'in yazmaçları CPU `0x6_0000_0000` = PCIe `0xF8000000` penceresinde; PCIe `0`-4 GiB = RAM (DMA).
 
 Pi 4 (`arch/aarch64/paging.c`): aynı 4 seviye / 4 KiB yapı ve aynı sanal yerleşim (L0[1] = program, heap 256 GiB).
 Fiziksel: kernel `0x80000`, RAM firmware'in bildirdiği ilk bölge (~1 GiB altı, GPU payı hariç), çevre birimleri
@@ -173,7 +177,7 @@ arch/x86_64/  x86_64.h        iç başlık: struct regs, seçiciler, in/out, MSR
               switch.asm      bağlam değişimi, halka 3   cpu.c       arch_init, kesme bayrağı, yığın hazırlığı
               paging.c        sayfa tabloları, NX, PAT   ata.c       ATA PIO okuma/yazma, iki disk
               serial.c        COM1                       keyboard.c  PS/2 IRQ, değiştirici tuşlar
-              pci.c           PCI yapılandırma alanı (0xCF8/0xCFC)
+              pci.c           PCI taraması: xHCI denetleyicisini bulur (0xCF8/0xCFC)
 arch/aarch64/ aarch64.h       iç başlık: struct regs, MMIO, sistem yazmaçları
               entry.S         _start, çekirdek park, EL2→EL1   linker.ld  0x80000
               vectors.S       istisna vektör tablosu     exception.c istisna raporu, svc, dağıtıcı
@@ -181,7 +185,7 @@ arch/aarch64/ aarch64.h       iç başlık: struct regs, MMIO, sistem yazmaçlar
               switch.S        bağlam değişimi, EL0'a geçiş  paging.c  çeviri tabloları, MAIR
               boot.c          boot_info'yu doldurur      mailbox.c   GPU firmware'i ile konuşma
               serial.c        PL011 UART (çıkış + klavye)   sd.c     SDHCI SD kart sürücüsü
-              pci.c           şimdilik "cihaz yok" (PCIe yok)  config.txt  firmware ayarları
+              pci.c           PCIe denetleyicisi + VL805 (USB)  config.txt  firmware ayarları
               loader/         loader.S (UART zincirleme yükleyici), send-kernel.sh (PC tarafı)
 arch/<arch>/  arch.mk, run.sh mimarinin derleme kuralları ve QEMU testi
 kernel/include/arch.h         ortak kodun mimariden istediği her şey (+ kernel_* geri çağrıları)
@@ -245,7 +249,7 @@ build/<arch>/ çıktılar (git'e girmez): x86: os.img, test-disk.img, screen1..4
   gerçek tuşlar gönderir; QEMU'yu iki kez başlatır: 1 klavye · 2 font + kaydırma · 3 programlar, arka plan, bellek
   koruması · 4 `read`, Ctrl+C, `minish` (spawn/wait) · 5 dosya komutları, **editörle C yazıp OS içinde derleme ve
   çalıştırma** · 6 ana makinede `fsck.fat` + `mtype`, yeniden açılışta derlenmiş programın kalıcılığı · 7 çekirdek
-  istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off -device qemu-xhci -device usb-kbd`).
+  istisnası; 6b ikinci açılış **yalnızca USB klavye** ile (`-M pc,i8042=off`, `qemu-xhci`, klavye bir `usb-hub`'ın 2. portunda).
   aarch64 (`raspi4b`): tuşlar seri porttan; 1 klavye · 2 font · 3 programlar · 4 read/Ctrl+C/minish · 5 dosyalar, editör,
   `cc` ve OS içinde `cc_test.c` · 6 fsck + yeniden açılış · 7 istisna · 8 zincirleme yükleyiciyle açılış.
   `build/<arch>/screen*.png`'yi **açıp bak**. `run.sh`'deki `type_text` metni Türkçe Q'ya göre fiziksel
@@ -284,7 +288,7 @@ Claude yalnızca `build/` altında dosya üretir; SD karta **kullanıcı** yazar
    RX'i, pin 10 = GPIO15 (RX) → dönüştürücünün TX'i. Terminal: 115200 baud, 8N1, akış denetimi yok
    (`picocom -b 115200 /dev/ttyUSB0`, Windows'ta PuTTY). WSL2'de USB aygıtı için `usbipd-win` gerekir
    (`usbipd attach --wsl --busid ...`).
-3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye = seri terminal (USB klavye Pi'de henüz yok).
+3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye: Pi'ye takılı USB klavye ya da seri terminal.
 4. Hızlı deneme döngüsü: `config.txt`'de `kernel=loader.img` satırını aç; Pi açılınca "loader: ready" der;
    PC'de `make ARCH=aarch64 send DEV=/dev/ttyUSB0` yeni çekirdeği gönderir (terminal programı o sırada kapalı olmalı).
    Kullanıcının kartında bu satır kapalı: kart düzeltilmiş `kernel8.img` ile tek başına açılır (Windows'ta dosya kopyalanarak güncellendi).
