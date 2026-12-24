@@ -56,7 +56,7 @@ bitince dur, özet ver ve onay bekle. Her paket ayrı commit.
       25 → 12,5 MHz, hatada kart durumu (CMD13) + 10 ms ara + yeniden deneme (`sd.c`, ölçümler yorumda)
 
 **Sıradaki** (öneri, sıra esnek; ayrıntı `Os_docs/.../docs/04` "Sonrası")
-- [ ] Pi'de HDMI ekranı gözle doğrulamak; kartı tam imajla (`sdcard.img`) yeniden yazmak
+- [ ] Pi'de HDMI ekranı gözle doğrulamak
 - [ ] Yığın koruma sayfaları (yığın taşması şu an fark edilmeden belleği bozar)
 - [ ] `cc`: struct, switch, unsigned; tam ekran editör (ok tuşları, imleç konumlama)
 - [ ] FAT: alt dizinler ve uzun adlar (LFN); higher-half kernel, `syscall/sysret`
@@ -291,7 +291,8 @@ Claude yalnızca `build/` altında dosya üretir; SD karta **kullanıcı** yazar
 3. HDMI ekran isteğe bağlı (çıktı hem ekranda hem seri portta). Klavye: Pi'ye takılı USB klavye ya da seri terminal.
 4. Hızlı deneme döngüsü: `config.txt`'de `kernel=loader.img` satırını aç; Pi açılınca "loader: ready" der;
    PC'de `make ARCH=aarch64 send DEV=/dev/ttyUSB0` yeni çekirdeği gönderir (terminal programı o sırada kapalı olmalı).
-   Kullanıcının kartında bu satır kapalı: kart düzeltilmiş `kernel8.img` ile tek başına açılır (Windows'ta dosya kopyalanarak güncellendi).
+   Kullanıcının kartında bu satır kapalı: kart 2026-12-24'te balenaEtcher ile tam imajla yazıldı (Imager bu okuyucuyla
+   yazamadı; `\\wsl.localhost` yolundan da okuyamadı: imajı önce Masaüstüne kopyala).
 5. Kullanıcının düzeni: kart Windows'ta USB okuyucuyla yazıldı; USB-TTL (CH343) Windows'ta **COM9**. usbipd kurulu
    değil: Claude COM9'u WSL'den `powershell.exe` + `System.IO.Ports.SerialPort` ile okur/yazar ve çekirdeği aynı
    protokolle (`send-kernel.sh` biçimi) gönderir. Güç: telefon şarjı (firmware gerilim düşüşü bildirmedi).

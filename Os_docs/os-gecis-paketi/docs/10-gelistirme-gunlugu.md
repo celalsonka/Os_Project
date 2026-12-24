@@ -24,8 +24,10 @@ Biçim:
   xHCI 1.0, kart üzerindeki 4 portlu hub, düşük hızlı klavye "port 1.1"; PuTTY'de Türkçe harfler, Caps Lock, uptime doğru.
 - Dikkat: seri sessizliğin nedeni kablolardı (önce dönüştürücüyü/kabloları sına). Kart okuyucu Imager'la yazamadı; kart
   FAT32'ye elle 6 açılış dosyası kopyalanarak açıldı (çekirdek FAT16 bulamayınca devam eder, `ls` çalışmaz).
+- Sonra kart balenaEtcher ile tam imajla (`sdcard.img`, temiz çekirdek) yazıldı: USB klavyeyle `ls` (iki FAT16 bölüm) ve
+  `hello` (kullanıcı modu) gerçek Pi'de çalıştı.
 - Açık kalan: VL805 firmware sürümü bildirimden sonra da 0 okunuyor (klavye yine çalışıyor); HDMI gözle görülmedi;
-  kart tam imajla yazılmadı; hub arkasında hub aranmaz.
+  hub arkasında hub aranmaz.
 
 ## 2026-12-17 — Proje hafızası: geliştirme günlüğü + Stop hook
 - Yapılan: bu günlük; geçmiş commit'lerden geriye dönük girdiler; `.claude/settings.json` Stop hook'u
